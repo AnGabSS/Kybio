@@ -57,6 +57,7 @@ import mihon.core.navigation.ExtensionStoresRoute
 import mihon.core.navigation.LocalNavigator
 import mihon.domain.extension.model.ExtensionStore
 import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.Add
 import mihon.icons.materialsymbols.rounded.Close
 import mihon.icons.materialsymbols.rounded.Download
 import mihon.icons.materialsymbols.rounded.Info
@@ -108,13 +109,19 @@ fun ExtensionScreen(
                 } else {
                     MR.strings.empty_screen
                 }
+                val actionRes = extensionStoresEmptyActionRes(state.reposCount)
+                val actionIcon = if (state.reposCount <= 0) {
+                    MaterialSymbols.Rounded.Add
+                } else {
+                    MaterialSymbols.Rounded.Settings
+                }
                 EmptyScreen(
                     stringRes = msg,
                     modifier = Modifier.padding(contentPadding),
                     actions = listOf(
                         EmptyScreenAction(
-                            stringRes = MR.strings.extensionStores,
-                            icon = MaterialSymbols.Rounded.Settings,
+                            stringRes = actionRes,
+                            icon = actionIcon,
                             onClick = { navigator.push(ExtensionStoresRoute) },
                         ),
                     ),
@@ -133,6 +140,7 @@ fun ExtensionScreen(
                     onTrustExtension = onTrustExtension,
                     onOpenExtension = onOpenExtension,
                     onClickUpdateAll = onClickUpdateAll,
+                    onOpenExtensionStores = { navigator.push(ExtensionStoresRoute) },
                 )
             }
         }
@@ -152,6 +160,7 @@ private fun ExtensionContent(
     onTrustExtension: (Extension.NotLoaded) -> Unit,
     onOpenExtension: (Extension.Loaded) -> Unit,
     onClickUpdateAll: () -> Unit,
+    onOpenExtensionStores: () -> Unit,
 ) {
     val context = LocalContext.current
     var notLoadedState by remember { mutableStateOf<Extension.NotLoaded?>(null) }
@@ -160,6 +169,19 @@ private fun ExtensionContent(
     FastScrollLazyColumn(
         contentPadding = contentPadding + topSmallPaddingValues,
     ) {
+        if (shouldShowExtensionStoresBanner(state.searchQuery)) {
+            item(
+                key = "extension-stores-banner",
+                contentType = "banner",
+            ) {
+                ExtensionStoresBanner(
+                    reposCount = state.reposCount,
+                    onClick = onOpenExtensionStores,
+                    modifier = Modifier.animateItem(),
+                )
+            }
+        }
+
         if (!installGranted && state.installer?.requiresSystemPermission == true) {
             item(key = "extension-permissions-warning") {
                 WarningBanner(
