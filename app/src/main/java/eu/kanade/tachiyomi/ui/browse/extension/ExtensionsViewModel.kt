@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import mihon.domain.extension.interactor.GetExtensionStoreCountAsFlow
 import tachiyomi.i18n.MR
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -48,6 +49,7 @@ class ExtensionsViewModel(
     basePreferences: BasePreferences,
     private val extensionManager: ExtensionManager,
     private val getExtensions: GetExtensionsByType,
+    private val getExtensionStoreCountAsFlow: GetExtensionStoreCountAsFlow,
     private val context: Context,
 ) : ViewModel() {
 
@@ -124,6 +126,9 @@ class ExtensionsViewModel(
             searchQuery = searchQuery,
         )
     }
+        .combine(getExtensionStoreCountAsFlow()) { currentState, count ->
+            currentState.copy(reposCount = count.toInt().coerceAtLeast(0))
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5.seconds), State())
 
     init {
@@ -236,6 +241,7 @@ class ExtensionsViewModel(
         val updates: Int = 0,
         val installer: BasePreferences.ExtensionInstaller? = null,
         val searchQuery: String? = null,
+        val reposCount: Int = 0,
     ) {
         val isEmpty = items.isEmpty()
     }
