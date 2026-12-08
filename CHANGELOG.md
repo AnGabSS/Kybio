@@ -12,6 +12,19 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 ### Added
+- Show 3D book covers with interactive tilt in the computer app
+- Add jump-to-start and jump-to-end buttons next to the chapter scrollbar in the computer app
+- Give the computer app a new look: a home screen to pick up where you left off, colors that follow each cover, and a menu at the top
+- Give the phone app the computer app's look: its colors and fonts, and the tabs in a floating bar at the bottom
+- Add a home screen to the phone app, like the computer app's: pick up where you left off, your shelf, genres and suggestions
+- Show manga details in the phone app like the computer app: a larger cover, the cover's colors, a chapter search and a grid of chapters
+- Show the phone reader's controls in the computer app's dark bars, with the reading mode always in view
+- Round the corners of covers, cards and dialogs in the phone app
+- Give the phone app's Library, Updates, History, Browse and More the computer app's large titles, colored section headings and a Resume button in History
+- Search, sort and see chapters as a list or a grid in the computer app
+- Choose your preferred languages in the computer app: search shows each manga once, and its page picks the first language available
+- Search in the computer app shows the manga you already have first, then what your sources found, and the list of sources last
+- Get suggestions on the computer app's home screen: titles like the ones you read, more of your favorite genres and what is popular in your sources
 - Add experimental high quality reader renderer (Settings → Advanced → Use high quality renderer) with better image scaling, page transition animations, dual page view and display cutout handling ([@wwww-wwww](https://github.com/wwww-wwww)) ([#3388](https://github.com/mihonapp/mihon/pull/3388))
   - Match background and transition page colors to the old reader ([@AntsyLich](https://github.com/AntsyLich)) ([#3765](https://github.com/mihonapp/mihon/pull/3765))
   - Support the Fit width, Fit height and Original size scale types and the zoom start position ([@wwww-wwww](https://github.com/wwww-wwww)) ([#3801](https://github.com/mihonapp/mihon/pull/3801))
@@ -33,6 +46,10 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Scroll or turn pages on their own in the reader, at a set speed, from controls in the reader menu (Settings → Reader → Auto scroll) ([@Guzmazow](https://github.com/Guzmazow), [@AntsyLich](https://github.com/AntsyLich)) ([#2291](https://github.com/mihonapp/mihon/pull/2291))
 
 ### Changed
+- Replace remaining Mihon links, texts, exported filenames and support prompts with Kybio
+- The computer app is now called Kybio and has a new icon; your library and settings come along automatically
+- The phone app is now called Kybio and has a new icon; it installs as a separate app next to Mihon
+- Look for app updates in the Kybio releases instead of Mihon's
 - Use a new decoder for images Android can't decode itself, like AVIF, JPEG XL and HEIF, and support JPEG 2000 images ([@wwww-wwww](https://github.com/wwww-wwww)) ([#3786](https://github.com/mihonapp/mihon/pull/3786))
 - Keep online chapters cached for a day instead of up to a size limit ([@AntsyLich](https://github.com/AntsyLich))
 - Apply the reader's grayscale and inverted colors to pages only, not to transition, loading and error pages ([@AntsyLich](https://github.com/AntsyLich))

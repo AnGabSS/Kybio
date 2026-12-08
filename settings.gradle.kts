@@ -28,16 +28,19 @@ dependencyResolutionManagement {
 
 enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 
-rootProject.name = "Mihon"
+rootProject.name = "Kybio"
 include(":app")
 include(":baseline-profile")
 include(":core-metadata")
 include(":core:archive")
+include(":core:backup")
 include(":core:common")
 include(":core:metro")
 include(":core:navigation")
 include(":data")
+include(":desktopApp")
 include(":domain")
+include(":extension-compat-jvm")
 include(":i18n")
 include(":icons:custom-material-symbols")
 include(":icons:material-symbols")
