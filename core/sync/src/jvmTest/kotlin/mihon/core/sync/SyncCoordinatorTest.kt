@@ -11,8 +11,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -690,7 +692,7 @@ class SyncCoordinatorTest {
     @Test
     fun `listCloudVersions returns remote history and maps AuthExpiredException to AUTH_EXPIRED`() = runTest {
         val harness = createHarness(scope = backgroundScope)
-        harness.syncPreferences.enabled().set(true)
+        harness.coordinator.onConnected("reader@example.com")
         harness.storage.putVersion("v-1", byteArrayOf(1, 2, 3))
         harness.storage.putVersion("v-2", byteArrayOf(4, 5, 6, 7))
 
@@ -701,6 +703,210 @@ class SyncCoordinatorTest {
         val failed = harness.coordinator.listCloudVersions()
         failed.isFailure.shouldBeTrue()
         harness.coordinator.state.value.shouldBeInstanceOf<SyncUiState.Error>().error shouldBe SyncError.AUTH_EXPIRED
+    }
+
+    @Test
+    fun `automatic sync triggers no-op while NeedsFirstSyncChoice is pending`() = runTest {
+        val local = sampleSnapshot(
+            deviceId = "local",
+            createdAtEpochMs = 1_700_000_002_000L,
+            mangas = listOf(favoriteManga(url = "/manga/local", readChapterUrl = "/ch/1")),
+        )
+        val remote = sampleSnapshot(
+            deviceId = "remote",
+            createdAtEpochMs = 1_700_000_005_000L,
+            mangas = listOf(favoriteManga(url = "/manga/remote", readChapterUrl = "/ch/2")),
+        )
+        val harness = createHarness(scope = backgroundScope, initialLocal = local)
+        harness.syncPreferences.enabled().set(true)
+        harness.storage.setLatest(codec.encode(remote), revisionId = "rev-1", modifiedAtEpochMs = 1_700_000_005_000L)
+
+        val initialResult = harness.coordinator.syncNow(SyncTrigger.SIGN_IN)
+        initialResult.isSuccess.shouldBeTrue()
+        val expectedState = harness.coordinator.state.value.shouldBeInstanceOf<SyncUiState.NeedsFirstSyncChoice>()
+        val fetchesAfterInitial = harness.storage.fetchCalls
+
+        // Even if the network is down, automatic lifecycle triggers must not disrupt the first-sync dialog.
+        harness.storage.fetchFailure = IOException("Offline")
+        val autoTriggers = listOf(
+            SyncTrigger.APP_START,
+            SyncTrigger.APP_BACKGROUND,
+            SyncTrigger.READER_EXIT,
+            SyncTrigger.DEBOUNCED_EDIT,
+            SyncTrigger.NETWORK_RECONNECT,
+            SyncTrigger.EXIT_FLUSH,
+        )
+        for (trigger in autoTriggers) {
+            harness.coordinator.syncNow(trigger).isSuccess.shouldBeTrue()
+        }
+
+        harness.storage.fetchCalls shouldBe fetchesAfterInitial
+        harness.coordinator.state.value shouldBe expectedState
+    }
+
+    @Test
+    fun `markLocalDirty during Syncing preserves Syncing state and keeps hasPendingLocalChanges true`() = runTest {
+        val local = sampleSnapshot(
+            deviceId = "local",
+            createdAtEpochMs = 1_700_000_001_000L,
+            mangas = listOf(favoriteManga(url = "/manga/1", readChapterUrl = "/ch/1")),
+        )
+        val firstFetchStarted = CompletableDeferred<Unit>()
+        val releaseFirstFetch = CompletableDeferred<Unit>()
+        val harness = createHarness(
+            scope = backgroundScope,
+            initialLocal = local,
+            debounceMs = 30_000L,
+        )
+        harness.syncPreferences.enabled().set(true)
+        harness.syncPreferences.autoSyncEnabled().set(false)
+        harness.storage.onFetch = { callNumber ->
+            if (callNumber == 1) {
+                firstFetchStarted.complete(Unit)
+                releaseFirstFetch.await()
+            }
+        }
+
+        val syncJob = launch {
+            val result = harness.coordinator.syncNow(SyncTrigger.MANUAL)
+            result.isSuccess.shouldBeTrue()
+        }
+
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000L) {
+                firstFetchStarted.await()
+            }
+        }
+
+        harness.coordinator.state.value shouldBe SyncUiState.Syncing
+        harness.coordinator.markLocalDirty()
+        harness.coordinator.state.value shouldBe SyncUiState.Syncing
+
+        releaseFirstFetch.complete(Unit)
+        syncJob.join()
+
+        harness.syncPreferences.hasPendingLocalChanges().get().shouldBeTrue()
+        val afterFirst = harness.coordinator.state.value.shouldBeInstanceOf<SyncUiState.Idle>()
+        afterFirst.hasPendingChanges.shouldBeTrue()
+    }
+
+    @Test
+    fun `cancelled debounce job waiting on mutex does not cancel its replacement debounce job`() = runTest {
+        val local = sampleSnapshot(
+            deviceId = "local",
+            createdAtEpochMs = 1_700_000_001_000L,
+            mangas = listOf(favoriteManga(url = "/manga/1", readChapterUrl = "/ch/1")),
+        )
+        val firstFetchStarted = CompletableDeferred<Unit>()
+        val releaseFirstFetch = CompletableDeferred<Unit>()
+        val secondFetchDone = CompletableDeferred<Unit>()
+        val harness = createHarness(
+            scope = backgroundScope,
+            initialLocal = local,
+            debounceMs = 30_000L,
+        )
+        harness.syncPreferences.enabled().set(true)
+        harness.syncPreferences.autoSyncEnabled().set(true)
+        harness.storage.onFetch = { callNumber ->
+            if (callNumber == 1) {
+                firstFetchStarted.complete(Unit)
+                releaseFirstFetch.await()
+            } else if (callNumber == 2) {
+                secondFetchDone.complete(Unit)
+            }
+        }
+
+        val activeSyncJob = launch {
+            val result = harness.coordinator.syncNow(SyncTrigger.MANUAL)
+            result.isSuccess.shouldBeTrue()
+        }
+
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000L) {
+                firstFetchStarted.await()
+            }
+        }
+
+        // Schedule Job A and advance time so Job A finishes delay() and blocks waiting for syncMutex.
+        harness.coordinator.markLocalDirty()
+        advanceTimeBy(30_000L)
+        runCurrent()
+
+        // A new edit cancels Job A and installs replacement Job B before Job A runs cancelPendingDebounce().
+        harness.coordinator.markLocalDirty()
+        releaseFirstFetch.complete(Unit)
+        activeSyncJob.join()
+
+        // Replacement Job B must remain alive and execute the follow-up sync after debounceMs.
+        advanceTimeBy(30_000L)
+        runCurrent()
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000L) {
+                secondFetchDone.await()
+                harness.coordinator.state.first { it is SyncUiState.Idle && !it.hasPendingChanges }
+            }
+        }
+
+        harness.storage.fetchCalls shouldBe 2
+        harness.syncPreferences.hasPendingLocalChanges().get().shouldBeFalse()
+    }
+
+    @Test
+    fun `onDisconnected cancels pending debounce job and ignores later markLocalDirty`() = runTest {
+        val local = sampleSnapshot(
+            deviceId = "local",
+            createdAtEpochMs = 1_700_000_001_000L,
+            mangas = listOf(favoriteManga(url = "/manga/1", readChapterUrl = "/ch/1")),
+        )
+        val harness = createHarness(
+            scope = backgroundScope,
+            initialLocal = local,
+            debounceMs = 30_000L,
+        )
+        harness.coordinator.onConnected("reader@example.com")
+        val fetchesBeforeDirty = harness.storage.fetchCalls
+        val uploadsBeforeDirty = harness.storage.uploadCalls
+
+        harness.coordinator.markLocalDirty()
+        harness.syncPreferences.hasPendingLocalChanges().get().shouldBeTrue()
+
+        harness.coordinator.onDisconnected()
+        harness.coordinator.markLocalDirty()
+
+        advanceTimeBy(60_000L)
+        runCurrent()
+
+        harness.storage.fetchCalls shouldBe fetchesBeforeDirty
+        harness.storage.uploadCalls shouldBe uploadsBeforeDirty
+        harness.syncPreferences.hasPendingLocalChanges().get().shouldBeFalse()
+        harness.coordinator.state.value shouldBe SyncUiState.Disconnected
+    }
+
+    @Test
+    fun `listCloudVersions AuthExpiredException does not overwrite Disconnected state`() = runTest {
+        val listStarted = CompletableDeferred<Unit>()
+        val releaseList = CompletableDeferred<Unit>()
+        val harness = createHarness(scope = backgroundScope)
+        harness.coordinator.onConnected("reader@example.com")
+        harness.coordinator.state.value.shouldBeInstanceOf<SyncUiState.Idle>()
+        harness.storage.onListHistory = {
+            listStarted.complete(Unit)
+            releaseList.await()
+            throw AuthExpiredException("Expired during disconnect")
+        }
+
+        val listDeferred = async { harness.coordinator.listCloudVersions() }
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000L) {
+                listStarted.await()
+            }
+        }
+
+        harness.coordinator.onDisconnected()
+        releaseList.complete(Unit)
+
+        listDeferred.await().isFailure.shouldBeTrue()
+        harness.coordinator.state.value shouldBe SyncUiState.Disconnected
     }
 
     @Test
@@ -810,11 +1016,15 @@ class SyncCoordinatorTest {
             private set
         private val versions = linkedMapOf<String, ByteArray>()
         private var revisionCounter = 0
+        var fetchCalls = 0
+            private set
         var uploadCalls = 0
             private set
         var fetchFailure: Throwable? = null
         var listHistoryFailure: Throwable? = null
         var hangOnFetch: Boolean = false
+        var onFetch: (suspend (callNumber: Int) -> Unit)? = null
+        var onListHistory: (suspend () -> Unit)? = null
         var onUploadAttempt: ((attempt: Int) -> Unit)? = null
         var onUploadSucceeded: (() -> Unit)? = null
 
@@ -831,9 +1041,11 @@ class SyncCoordinatorTest {
         }
 
         override suspend fun fetchLatest(): RemoteSnapshot? {
+            fetchCalls++
             if (hangOnFetch) {
                 awaitCancellation()
             }
+            onFetch?.invoke(fetchCalls)
             fetchFailure?.let { throw it }
             return latestSnapshot
         }
@@ -861,6 +1073,7 @@ class SyncCoordinatorTest {
         }
 
         override suspend fun listHistory(): List<RemoteVersionInfo> {
+            onListHistory?.invoke()
             listHistoryFailure?.let { throw it }
             return versions.entries.map { (id, bytes) ->
                 RemoteVersionInfo(

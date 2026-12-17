@@ -5,9 +5,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -107,8 +109,13 @@ class SyncCoordinator(
     suspend fun syncNow(trigger: SyncTrigger = SyncTrigger.MANUAL): Result<Unit> {
         return syncMutex.withLock {
             cancelPendingDebounce(currentCoroutineContext()[Job])
+            currentCoroutineContext().ensureActive()
             if (!syncPreferences.enabled().get()) {
                 _state.value = SyncUiState.Disconnected
+                return@withLock Result.success(Unit)
+            }
+            val isExplicitTrigger = trigger == SyncTrigger.MANUAL || trigger == SyncTrigger.SIGN_IN
+            if (!isExplicitTrigger && _state.value is SyncUiState.NeedsFirstSyncChoice) {
                 return@withLock Result.success(Unit)
             }
             if (!isAllowedTrigger(trigger)) {
@@ -121,6 +128,7 @@ class SyncCoordinator(
     suspend fun resolveFirstSync(resolution: FirstSyncResolution): Result<Unit> {
         return syncMutex.withLock {
             cancelPendingDebounce(currentCoroutineContext()[Job])
+            currentCoroutineContext().ensureActive()
             if (!syncPreferences.enabled().get()) {
                 _state.value = SyncUiState.Disconnected
                 return@withLock Result.failure(IllegalStateException("Sync is not enabled"))
@@ -142,27 +150,27 @@ class SyncCoordinator(
     }
 
     fun markLocalDirty() {
-        if (!syncPreferences.enabled().get()) {
-            return
-        }
-        val _ = dirtyGeneration.incrementAndGet()
-        syncPreferences.hasPendingLocalChanges().set(true)
-
-        val current = _state.value
-        when {
-            current is SyncUiState.Idle && !current.hasPendingChanges -> {
-                _state.value = current.copy(hasPendingChanges = true)
-            }
-            current is SyncUiState.Error && !current.hasPendingChanges -> {
-                _state.value = current.copy(hasPendingChanges = true)
-            }
-        }
-
-        if (!syncPreferences.autoSyncEnabled().get() || current is SyncUiState.NeedsFirstSyncChoice) {
-            return
-        }
-
         synchronized(debounceLock) {
+            if (!syncPreferences.enabled().get()) {
+                return
+            }
+            val _ = dirtyGeneration.incrementAndGet()
+            syncPreferences.hasPendingLocalChanges().set(true)
+
+            _state.update { current ->
+                when {
+                    current is SyncUiState.Idle && !current.hasPendingChanges ->
+                        current.copy(hasPendingChanges = true)
+                    current is SyncUiState.Error && !current.hasPendingChanges ->
+                        current.copy(hasPendingChanges = true)
+                    else -> current
+                }
+            }
+
+            if (!syncPreferences.autoSyncEnabled().get() || _state.value is SyncUiState.NeedsFirstSyncChoice) {
+                return
+            }
+
             debounceJob?.cancel()
             debounceJob = scope.launch {
                 delay(debounceMs)
@@ -176,6 +184,7 @@ class SyncCoordinator(
             return
         }
         cancelPendingDebounce(currentCoroutineContext()[Job])
+        currentCoroutineContext().ensureActive()
         val _ = withTimeoutOrNull(timeoutMs) {
             val _ = syncNow(SyncTrigger.EXIT_FLUSH)
         }
@@ -191,11 +200,21 @@ class SyncCoordinator(
             throw e
         } catch (e: Throwable) {
             if (e is AuthExpiredException) {
-                _state.value = SyncUiState.Error(
-                    error = SyncError.AUTH_EXPIRED,
-                    message = e.message ?: "Authentication expired",
-                    hasPendingChanges = syncPreferences.hasPendingLocalChanges().get(),
-                )
+                synchronized(debounceLock) {
+                    if (syncPreferences.enabled().get()) {
+                        _state.update { current ->
+                            if (current is SyncUiState.Disconnected) {
+                                current
+                            } else {
+                                SyncUiState.Error(
+                                    error = SyncError.AUTH_EXPIRED,
+                                    message = e.message ?: "Authentication expired",
+                                    hasPendingChanges = syncPreferences.hasPendingLocalChanges().get(),
+                                )
+                            }
+                        }
+                    }
+                }
             }
             Result.failure(e)
         }
@@ -204,6 +223,7 @@ class SyncCoordinator(
     suspend fun restoreCloudVersion(versionId: String): Result<Unit> {
         return syncMutex.withLock {
             cancelPendingDebounce(currentCoroutineContext()[Job])
+            currentCoroutineContext().ensureActive()
             if (!syncPreferences.enabled().get()) {
                 _state.value = SyncUiState.Disconnected
                 return@withLock Result.failure(IllegalStateException("Sync is not enabled"))
@@ -236,6 +256,7 @@ class SyncCoordinator(
     suspend fun forcePush(): Result<Unit> {
         return syncMutex.withLock {
             cancelPendingDebounce(currentCoroutineContext()[Job])
+            currentCoroutineContext().ensureActive()
             if (!syncPreferences.enabled().get()) {
                 _state.value = SyncUiState.Disconnected
                 return@withLock Result.failure(IllegalStateException("Sync is not enabled"))
@@ -249,6 +270,7 @@ class SyncCoordinator(
     suspend fun forcePull(): Result<Unit> {
         return syncMutex.withLock {
             cancelPendingDebounce(currentCoroutineContext()[Job])
+            currentCoroutineContext().ensureActive()
             if (!syncPreferences.enabled().get()) {
                 _state.value = SyncUiState.Disconnected
                 return@withLock Result.failure(IllegalStateException("Sync is not enabled"))
@@ -264,19 +286,27 @@ class SyncCoordinator(
 
     suspend fun onDisconnected() {
         syncMutex.withLock {
-            cancelPendingDebounce(currentCoroutineContext()[Job])
+            val currentJob = currentCoroutineContext()[Job]
+            synchronized(debounceLock) {
+                syncPreferences.enabled().set(false)
+                syncPreferences.connectedEmail().set("")
+                syncPreferences.lastRemoteRevisionId().set("")
+                syncPreferences.hasPendingLocalChanges().set(false)
+                val pending = debounceJob
+                if (pending != null && pending !== currentJob) {
+                    pending.cancel()
+                }
+                debounceJob = null
+                _state.value = SyncUiState.Disconnected
+            }
             baseStore.clear()
-            syncPreferences.enabled().set(false)
-            syncPreferences.connectedEmail().set("")
-            syncPreferences.lastRemoteRevisionId().set("")
-            syncPreferences.hasPendingLocalChanges().set(false)
-            _state.value = SyncUiState.Disconnected
         }
     }
 
     suspend fun onConnected(accountEmail: String?) {
         syncMutex.withLock {
             cancelPendingDebounce(currentCoroutineContext()[Job])
+            currentCoroutineContext().ensureActive()
             syncPreferences.enabled().set(true)
             syncPreferences.connectedEmail().set(accountEmail.orEmpty())
             val _ = runSyncLocked()
@@ -476,12 +506,20 @@ class SyncCoordinator(
         if (revisionId != null) {
             syncPreferences.lastRemoteRevisionId().set(revisionId)
         }
-        val stillDirty = dirtyGeneration.get() != observedDirtyGen
-        syncPreferences.hasPendingLocalChanges().set(stillDirty)
-        _state.value = SyncUiState.Idle(
-            lastSyncAtEpochMs = syncedAt,
-            hasPendingChanges = stillDirty,
-        )
+        synchronized(debounceLock) {
+            val stillDirty = dirtyGeneration.get() != observedDirtyGen
+            syncPreferences.hasPendingLocalChanges().set(stillDirty)
+            _state.update { current ->
+                if (current is SyncUiState.Disconnected) {
+                    current
+                } else {
+                    SyncUiState.Idle(
+                        lastSyncAtEpochMs = syncedAt,
+                        hasPendingChanges = stillDirty,
+                    )
+                }
+            }
+        }
     }
 
     private suspend fun runWithSyncState(
@@ -524,6 +562,9 @@ class SyncCoordinator(
 
     private fun cancelPendingDebounce(currentJob: Job?) {
         synchronized(debounceLock) {
+            if (currentJob?.isActive == false) {
+                return
+            }
             val pending = debounceJob
             if (pending != null && pending !== currentJob) {
                 pending.cancel()
