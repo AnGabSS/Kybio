@@ -1,0 +1,932 @@
+package mihon.desktop.ui.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import mihon.core.sync.FirstSyncResolution
+import mihon.core.sync.SnapshotSummary
+import mihon.core.sync.SyncError
+import mihon.core.sync.SyncTrigger
+import mihon.core.sync.SyncUiState
+import mihon.core.sync.storage.RemoteVersionInfo
+import mihon.desktop.DesktopAppContainer
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private val SYNC_TIMESTAMP_FORMATTER = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
+private val PT_BR_LOCALE: Locale = Locale.forLanguageTag("pt-BR")
+private const val MAX_DISPLAYED_CLOUD_VERSIONS = 5
+
+enum class SyncBadgeMode {
+    HIDDEN,
+    SYNCING,
+    ERROR,
+}
+
+fun syncBadgeModeFor(state: SyncUiState): SyncBadgeMode = when (state) {
+    SyncUiState.Disconnected,
+    is SyncUiState.Idle,
+    -> SyncBadgeMode.HIDDEN
+
+    SyncUiState.Syncing -> SyncBadgeMode.SYNCING
+
+    is SyncUiState.Error,
+    is SyncUiState.NeedsFirstSyncChoice,
+    -> SyncBadgeMode.ERROR
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun CloudSyncSettingsCard(
+    container: DesktopAppContainer,
+    onShowMessage: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val syncState by container.syncCoordinator.state.collectAsState()
+
+    val connectedEmailPref = remember(container) { container.syncPreferences.connectedEmail() }
+    val connectedEmail by connectedEmailPref.changes().collectAsState(initial = connectedEmailPref.get())
+    val autoSyncPref = remember(container) { container.syncPreferences.autoSyncEnabled() }
+    val autoSyncEnabled by autoSyncPref.changes().collectAsState(initial = autoSyncPref.get())
+    val lastSyncPref = remember(container) { container.syncPreferences.lastSyncAt() }
+    val lastSyncAtEpochMs by lastSyncPref.changes().collectAsState(initial = lastSyncPref.get())
+
+    var isConnecting by remember { mutableStateOf(false) }
+    var isActionBusy by remember { mutableStateOf(false) }
+    var showVersionHistoryDialog by remember { mutableStateOf(false) }
+    var showDisconnectDialog by remember { mutableStateOf(false) }
+    var showForcePushDialog by remember { mutableStateOf(false) }
+    var showForcePullDialog by remember { mutableStateOf(false) }
+    var showManualFirstSyncDialog by remember { mutableStateOf(false) }
+
+    val isSyncBusy = isConnecting || isActionBusy || syncState is SyncUiState.Syncing
+
+    fun connectGoogleAccount() {
+        if (isSyncBusy || !container.isCloudSyncConfigured) return
+        scope.launch {
+            isConnecting = true
+            try {
+                val signInResult = container.desktopGoogleAuthProvider.signIn()
+                signInResult.onSuccess { tokens ->
+                    container.syncCoordinator.onConnected(tokens.accountEmail)
+                    val message = when (container.syncCoordinator.state.value) {
+                        is SyncUiState.Idle -> "Google Drive conectado e sincronizado"
+                        is SyncUiState.NeedsFirstSyncChoice -> "Conta conectada. Escolha como combinar seus dados."
+                        is SyncUiState.Error -> "Conta conectada, mas houve um erro ao sincronizar."
+                        else -> "Conta Google conectada"
+                    }
+                    onShowMessage(message)
+                }.onFailure { error ->
+                    onShowMessage("Falha ao conectar: ${error.message ?: error::class.simpleName}")
+                }
+            } finally {
+                isConnecting = false
+            }
+        }
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.CloudSync,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = "Sincronização na Nuvem (Google Drive)",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+
+            if (syncState is SyncUiState.Disconnected) {
+                Text(
+                    text = "Sincronize biblioteca, categorias, capítulos lidos, histórico, fontes e " +
+                        "preferências entre aparelhos usando a pasta privada do seu Google Drive.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                if (!container.isCloudSyncConfigured) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "Sincronização com o Google Drive indisponível nesta compilação " +
+                                "(credenciais OAuth não configuradas).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
+
+                Button(
+                    enabled = container.isCloudSyncConfigured && !isConnecting,
+                    onClick = ::connectGoogleAccount,
+                ) {
+                    if (isConnecting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Cloud,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(if (isConnecting) "Aguardando navegador..." else "Conectar com Google Drive")
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = connectedEmail.ifBlank { "Conta Google conectada" },
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+
+                    when (val state = syncState) {
+                        SyncUiState.Syncing -> {
+                            Text(
+                                text = "Sincronizando com o Google Drive...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                            )
+                        }
+
+                        is SyncUiState.Idle -> {
+                            val effectiveLastSync = state.lastSyncAtEpochMs.takeIf { it > 0L } ?: lastSyncAtEpochMs
+                            val statusText = buildString {
+                                if (effectiveLastSync > 0L) {
+                                    append("Última sincronização: ${formatSyncTimestamp(effectiveLastSync)}")
+                                } else {
+                                    append("Ainda não sincronizado")
+                                }
+                                if (state.hasPendingChanges) {
+                                    append(" • Alterações pendentes")
+                                }
+                            }
+                            Text(
+                                text = statusText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        is SyncUiState.NeedsFirstSyncChoice -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = "Foram encontrados dados neste aparelho e na nuvem. " +
+                                            "Escolha como combinar sua biblioteca para continuar sincronizando.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    Button(
+                                        onClick = { showManualFirstSyncDialog = true },
+                                    ) {
+                                        Text("Escolher como sincronizar")
+                                    }
+                                }
+                            }
+                        }
+
+                        is SyncUiState.Error -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = syncErrorMessage(state.error, state.message),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    if (state.hasPendingChanges) {
+                                        Text(
+                                            text = "Há alterações locais aguardando envio.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                    }
+                                    if (state.error == SyncError.AUTH_EXPIRED && container.isCloudSyncConfigured) {
+                                        Button(
+                                            enabled = !isConnecting,
+                                            onClick = ::connectGoogleAccount,
+                                        ) {
+                                            Text(if (isConnecting) "Aguardando navegador..." else "Reconectar conta")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        SyncUiState.Disconnected -> Unit
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Sincronização automática",
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        Text(
+                            text = "Sincroniza ao abrir o app, ao sair do leitor e após alterações na biblioteca.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = autoSyncEnabled,
+                        onCheckedChange = { enabled -> autoSyncPref.set(enabled) },
+                    )
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        enabled = !isSyncBusy,
+                        onClick = {
+                            scope.launch {
+                                isActionBusy = true
+                                try {
+                                    container.syncCoordinator.syncNow(SyncTrigger.MANUAL)
+                                        .onSuccess {
+                                            if (container.syncCoordinator.state.value is SyncUiState.Idle) {
+                                                onShowMessage("Sincronização concluída")
+                                            }
+                                        }
+                                        .onFailure { error ->
+                                            onShowMessage(
+                                                "Falha ao sincronizar: ${error.message ?: error::class.simpleName}",
+                                            )
+                                        }
+                                } finally {
+                                    isActionBusy = false
+                                }
+                            }
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Sync,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Sincronizar agora")
+                    }
+
+                    FilledTonalButton(
+                        enabled = !isSyncBusy,
+                        onClick = { showVersionHistoryDialog = true },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.History,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Restaurar versão anterior")
+                    }
+
+                    OutlinedButton(
+                        enabled = !isSyncBusy,
+                        onClick = { showDisconnectDialog = true },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CloudOff,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Desconectar")
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Opções avançadas",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = "Use apenas se precisar substituir completamente os dados na nuvem ou neste aparelho.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            enabled = !isSyncBusy,
+                            onClick = { showForcePushDialog = true },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CloudUpload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Forçar envio")
+                        }
+
+                        OutlinedButton(
+                            enabled = !isSyncBusy,
+                            onClick = { showForcePullDialog = true },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CloudDownload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Forçar download")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val pendingFirstSync = syncState as? SyncUiState.NeedsFirstSyncChoice
+    if (showManualFirstSyncDialog && pendingFirstSync != null) {
+        FirstSyncChoiceDialog(
+            local = pendingFirstSync.local,
+            remote = pendingFirstSync.remote,
+            onChoose = { resolution ->
+                showManualFirstSyncDialog = false
+                scope.launch {
+                    isActionBusy = true
+                    try {
+                        container.syncCoordinator.resolveFirstSync(resolution)
+                            .onSuccess { onShowMessage("Sincronização inicial concluída") }
+                            .onFailure { error ->
+                                onShowMessage("Falha ao sincronizar: ${error.message ?: error::class.simpleName}")
+                            }
+                    } finally {
+                        isActionBusy = false
+                    }
+                }
+            },
+            onDismiss = { showManualFirstSyncDialog = false },
+        )
+    }
+
+    if (showVersionHistoryDialog) {
+        CloudVersionHistoryDialog(
+            container = container,
+            onDismiss = { showVersionHistoryDialog = false },
+            onShowMessage = onShowMessage,
+        )
+    }
+
+    if (showDisconnectDialog) {
+        AlertDialog(
+            onDismissRequest = { showDisconnectDialog = false },
+            title = { Text("Desconectar Google Drive?") },
+            text = {
+                Text(
+                    "Sua biblioteca e progresso neste aparelho serão mantidos, mas a sincronização " +
+                        "com o Google Drive será interrompida.",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDisconnectDialog = false
+                        scope.launch {
+                            isActionBusy = true
+                            try {
+                                container.googleOAuthClient.disconnect()
+                                container.syncCoordinator.onDisconnected()
+                                onShowMessage("Google Drive desconectado")
+                            } catch (e: Exception) {
+                                onShowMessage("Falha ao desconectar: ${e.message ?: e::class.simpleName}")
+                            } finally {
+                                isActionBusy = false
+                            }
+                        }
+                    },
+                ) {
+                    Text("Desconectar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDisconnectDialog = false }) {
+                    Text("Cancelar")
+                }
+            },
+        )
+    }
+
+    if (showForcePushDialog) {
+        AlertDialog(
+            onDismissRequest = { showForcePushDialog = false },
+            title = { Text("Forçar envio para a nuvem?") },
+            text = {
+                Text(
+                    "Isso substituirá os dados atuais no Google Drive pelos dados deste aparelho. " +
+                        "A versão anterior continuará disponível no histórico da nuvem.",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showForcePushDialog = false
+                        scope.launch {
+                            isActionBusy = true
+                            try {
+                                container.syncCoordinator.forcePush()
+                                    .onSuccess { onShowMessage("Dados deste aparelho enviados para a nuvem") }
+                                    .onFailure { error ->
+                                        onShowMessage(
+                                            "Falha ao enviar dados: ${error.message ?: error::class.simpleName}",
+                                        )
+                                    }
+                            } finally {
+                                isActionBusy = false
+                            }
+                        }
+                    },
+                ) {
+                    Text("Forçar envio")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showForcePushDialog = false }) {
+                    Text("Cancelar")
+                }
+            },
+        )
+    }
+
+    if (showForcePullDialog) {
+        AlertDialog(
+            onDismissRequest = { showForcePullDialog = false },
+            title = { Text("Forçar download da nuvem?") },
+            text = {
+                Text(
+                    "Isso substituirá os dados deste aparelho pela versão salva no Google Drive. " +
+                        "Um backup de segurança local será criado antes da restauração.",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showForcePullDialog = false
+                        scope.launch {
+                            isActionBusy = true
+                            try {
+                                container.syncCoordinator.forcePull()
+                                    .onSuccess { onShowMessage("Dados restaurados a partir da nuvem") }
+                                    .onFailure { error ->
+                                        onShowMessage(
+                                            "Falha ao baixar dados: ${error.message ?: error::class.simpleName}",
+                                        )
+                                    }
+                            } finally {
+                                isActionBusy = false
+                            }
+                        }
+                    },
+                ) {
+                    Text("Forçar download")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showForcePullDialog = false }) {
+                    Text("Cancelar")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+fun FirstSyncChoiceDialog(
+    local: SnapshotSummary,
+    remote: SnapshotSummary,
+    onChoose: (FirstSyncResolution) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Primeira sincronização") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Encontramos dados neste aparelho e no Google Drive. Escolha como deseja continuar:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SnapshotSummaryBox(
+                        title = "Neste aparelho",
+                        summary = local,
+                        modifier = Modifier.weight(1f),
+                    )
+                    SnapshotSummaryBox(
+                        title = "Na nuvem",
+                        summary = remote,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = { onChoose(FirstSyncResolution.MERGE) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Mesclar os dois (Recomendado)")
+                    }
+                    OutlinedButton(
+                        onClick = { onChoose(FirstSyncResolution.USE_REMOTE) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Usar o da nuvem")
+                    }
+                    OutlinedButton(
+                        onClick = { onChoose(FirstSyncResolution.USE_LOCAL) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Enviar deste aparelho")
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Decidir depois")
+            }
+        },
+    )
+}
+
+@Composable
+private fun SnapshotSummaryBox(
+    title: String,
+    summary: SnapshotSummary,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(10.dp),
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                text = "${summary.favoriteCount} mangá(s)",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                text = "${summary.readChapterCount} capítulo(s) lido(s)",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                text = "${summary.categoryCount} categoria(s)",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (summary.updatedAtEpochMs > 0L) {
+                Text(
+                    text = formatSyncTimestamp(summary.updatedAtEpochMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CloudVersionHistoryDialog(
+    container: DesktopAppContainer,
+    onDismiss: () -> Unit,
+    onShowMessage: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var isLoading by remember { mutableStateOf(true) }
+    var isRestoring by remember { mutableStateOf(false) }
+    var versions by remember { mutableStateOf<List<RemoteVersionInfo>>(emptyList()) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var pendingRestoreVersion by remember { mutableStateOf<RemoteVersionInfo?>(null) }
+
+    LaunchedEffect(container) {
+        isLoading = true
+        loadError = null
+        container.syncCoordinator.listCloudVersions()
+            .onSuccess { list ->
+                versions = list.take(MAX_DISPLAYED_CLOUD_VERSIONS)
+            }
+            .onFailure { error ->
+                loadError = error.message ?: error::class.simpleName
+            }
+        isLoading = false
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!isRestoring) onDismiss() },
+        title = { Text("Restaurar versão anterior") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                when {
+                    isLoading -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Text(
+                                text = "Carregando versões salvas na nuvem...",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+
+                    loadError != null -> {
+                        Text(
+                            text = "Não foi possível carregar o histórico: $loadError",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+
+                    versions.isEmpty() -> {
+                        Text(
+                            text = "Nenhuma versão anterior encontrada no Google Drive.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    else -> {
+                        Text(
+                            text = "Selecione uma das últimas versões salvas na nuvem. " +
+                                "Um backup de segurança local será criado antes da restauração.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        versions.forEach { version ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = if (version.modifiedAtEpochMs > 0L) {
+                                                formatSyncTimestamp(version.modifiedAtEpochMs)
+                                            } else {
+                                                version.fileName
+                                            },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                        Text(
+                                            text = formatFileSize(version.sizeBytes),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    FilledTonalButton(
+                                        enabled = !isRestoring,
+                                        onClick = { pendingRestoreVersion = version },
+                                    ) {
+                                        Text("Restaurar")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(
+                enabled = !isRestoring,
+                onClick = onDismiss,
+            ) {
+                Text("Fechar")
+            }
+        },
+    )
+
+    pendingRestoreVersion?.let { version ->
+        val versionDateLabel = if (version.modifiedAtEpochMs > 0L) {
+            formatSyncTimestamp(version.modifiedAtEpochMs)
+        } else {
+            version.fileName
+        }
+        AlertDialog(
+            onDismissRequest = { if (!isRestoring) pendingRestoreVersion = null },
+            title = { Text("Confirmar restauração") },
+            text = {
+                Text(
+                    "Restaurar a versão de $versionDateLabel (${formatFileSize(version.sizeBytes)})? " +
+                        "Ela substituirá os dados atuais neste aparelho e na nuvem.",
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isRestoring,
+                    onClick = {
+                        scope.launch {
+                            isRestoring = true
+                            try {
+                                container.syncCoordinator.restoreCloudVersion(version.versionId)
+                                    .onSuccess {
+                                        pendingRestoreVersion = null
+                                        onDismiss()
+                                        onShowMessage("Versão restaurada com sucesso")
+                                    }
+                                    .onFailure { error ->
+                                        pendingRestoreVersion = null
+                                        onShowMessage(
+                                            "Falha ao restaurar versão: ${error.message ?: error::class.simpleName}",
+                                        )
+                                    }
+                            } finally {
+                                isRestoring = false
+                            }
+                        }
+                    },
+                ) {
+                    Text(if (isRestoring) "Restaurando..." else "Restaurar")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isRestoring,
+                    onClick = { pendingRestoreVersion = null },
+                ) {
+                    Text("Cancelar")
+                }
+            },
+        )
+    }
+}
+
+private fun syncErrorMessage(error: SyncError, detail: String): String = when (error) {
+    SyncError.AUTH_EXPIRED ->
+        "Sessão do Google expirada. Reconecte sua conta para voltar a sincronizar."
+    SyncError.NETWORK_UNAVAILABLE ->
+        "Sem conexão com a internet ou Google Drive indisponível. " +
+            "Suas alterações serão sincronizadas quando a conexão voltar."
+    SyncError.CORRUPTED_REMOTE ->
+        "Os dados na nuvem parecem corrompidos. Restaure uma versão anterior ou force o envio deste aparelho."
+    SyncError.UNSUPPORTED_SCHEMA ->
+        "Os dados na nuvem foram criados por uma versão mais nova do Kybio. " +
+            "Atualize o aplicativo para sincronizar."
+    SyncError.UNKNOWN ->
+        if (detail.isNotBlank()) "Erro ao sincronizar: $detail" else "Erro desconhecido ao sincronizar."
+}
+
+private fun formatSyncTimestamp(epochMs: Long): String {
+    return Instant.ofEpochMilli(epochMs)
+        .atZone(ZoneId.systemDefault())
+        .format(SYNC_TIMESTAMP_FORMATTER)
+}
+
+private fun formatFileSize(sizeBytes: Long): String {
+    if (sizeBytes < 1024L) return "$sizeBytes B"
+    val kib = sizeBytes / 1024.0
+    if (kib < 1024.0) return String.format(PT_BR_LOCALE, "%.0f KB", kib)
+    val mib = kib / 1024.0
+    return String.format(PT_BR_LOCALE, "%.1f MB", mib)
+}

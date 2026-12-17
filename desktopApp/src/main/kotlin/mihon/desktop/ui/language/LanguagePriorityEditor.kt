@@ -49,6 +49,7 @@ fun LanguagePriorityEditor(container: DesktopAppContainer) {
         val reordered = priority.toMutableList()
         Collections.swap(reordered, from, to)
         preference.set(reordered)
+        container.syncCoordinator.markLocalDirty()
     }
 
     Text(
@@ -75,7 +76,12 @@ fun LanguagePriorityEditor(container: DesktopAppContainer) {
                 IconButton(onClick = { move(index, index + 1) }, enabled = index < priority.lastIndex) {
                     Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Descer")
                 }
-                IconButton(onClick = { preference.set(priority - code) }) {
+                IconButton(
+                    onClick = {
+                        preference.set(priority - code)
+                        container.syncCoordinator.markLocalDirty()
+                    },
+                ) {
                     Icon(Icons.Default.Close, contentDescription = "Remover")
                 }
             }
@@ -94,6 +100,7 @@ fun LanguagePriorityEditor(container: DesktopAppContainer) {
                     text = { Text(languageDisplayName(code)) },
                     onClick = {
                         preference.set(priority + code)
+                        container.syncCoordinator.markLocalDirty()
                         isAddMenuOpen = false
                     },
                 )

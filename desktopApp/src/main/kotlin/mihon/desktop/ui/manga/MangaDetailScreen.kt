@@ -317,6 +317,7 @@ fun MangaDetailScreen(
                                         },
                                     )
                                 }
+                                container.syncCoordinator.markLocalDirty()
                                 onShowMessage(
                                     if (currentManga.favorite) {
                                         "Removido da biblioteca"
@@ -447,6 +448,7 @@ fun MangaDetailScreen(
                                 },
                             )
                         }
+                        container.syncCoordinator.markLocalDirty()
                     }
                 }
 

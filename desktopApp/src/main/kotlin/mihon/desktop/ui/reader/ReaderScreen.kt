@@ -94,6 +94,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import mihon.core.sync.SyncTrigger
 import mihon.desktop.DesktopAppContainer
 import mihon.desktop.ui.components.DesktopVerticalScrollbar
 import mihon.desktop.ui.components.readerDarkScrollbarStyle
@@ -140,10 +141,27 @@ fun ReaderScreen(
 
     var pageLoader by remember { mutableStateOf<ReaderPageLoader?>(null) }
     var progressTracker by remember { mutableStateOf<ReaderProgressTracker?>(null) }
+    var isTransferringPip by remember { mutableStateOf(false) }
 
     val webtoonListState = rememberLazyListState()
     val focusRequester = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
+
+    fun togglePipMode(targetChapterId: Long, pageIndex: Int) {
+        isTransferringPip = true
+        onTogglePipMode(mangaId, targetChapterId, pageIndex)
+    }
+
+    DisposableEffect(container) {
+        onDispose {
+            // Trigger sync on genuine reader exit (main or PiP), not when detaching/redocking PiP.
+            if (!isTransferringPip) {
+                container.scope.launch {
+                    val _ = container.syncCoordinator.syncNow(SyncTrigger.READER_EXIT)
+                }
+            }
+        }
+    }
 
     DisposableEffect(pageLoader) {
         val current = pageLoader
@@ -233,6 +251,7 @@ fun ReaderScreen(
         loader.prefetch(this, validIndex)
         try {
             tracker.onPageChanged(validIndex, pages.size)
+            container.syncCoordinator.markLocalDirty()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
@@ -333,7 +352,7 @@ fun ReaderScreen(
                     }
 
                     Key.P -> {
-                        onTogglePipMode(mangaId, activeChapterId, currentPageIndex)
+                        togglePipMode(activeChapterId, currentPageIndex)
                         true
                     }
 
@@ -518,7 +537,7 @@ fun ReaderScreen(
                 hasNextChapter = sessionContext?.nextChapter != null,
                 onBack = onBack,
                 onTogglePipMode = {
-                    onTogglePipMode(mangaId, activeChapterId, currentPageIndex)
+                    togglePipMode(activeChapterId, currentPageIndex)
                     focusRequester.requestFocus()
                 },
                 onSelectMode = { mode ->
@@ -595,7 +614,7 @@ fun ReaderScreen(
                     focusRequester.requestFocus()
                 },
                 onExitPip = {
-                    onTogglePipMode(mangaId, activeChapterId, currentPageIndex)
+                    togglePipMode(activeChapterId, currentPageIndex)
                 },
                 onClosePip = onBack,
             )

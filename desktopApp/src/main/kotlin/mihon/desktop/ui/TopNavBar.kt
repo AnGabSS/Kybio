@@ -5,11 +5,13 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +21,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.SyncProblem
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -37,15 +42,21 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import mihon.core.sync.SyncUiState
 import mihon.desktop.ui.components.SearchPill
+import mihon.desktop.ui.settings.SyncBadgeMode
+import mihon.desktop.ui.settings.syncBadgeModeFor
 
 @Composable
 fun TopNavBar(
     currentTab: MainTab,
     onSelectTab: (MainTab) -> Unit,
     onSearch: (String) -> Unit,
+    syncState: SyncUiState = SyncUiState.Disconnected,
+    onSyncStatusClick: () -> Unit = {},
 ) {
     var query by remember { mutableStateOf("") }
+    val syncBadgeMode = syncBadgeModeFor(syncState)
 
     Row(
         modifier = Modifier
@@ -74,6 +85,13 @@ fun TopNavBar(
             }
         }
         Spacer(modifier = Modifier.weight(1f))
+        if (syncBadgeMode != SyncBadgeMode.HIDDEN) {
+            SyncStatusBadge(
+                mode = syncBadgeMode,
+                isFirstSyncChoice = syncState is SyncUiState.NeedsFirstSyncChoice,
+                onClick = onSyncStatusClick,
+            )
+        }
         SearchPill(
             query = query,
             onQueryChange = { query = it },
@@ -87,6 +105,51 @@ fun TopNavBar(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun SyncStatusBadge(
+    mode: SyncBadgeMode,
+    isFirstSyncChoice: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val isError = mode == SyncBadgeMode.ERROR
+    val label = when {
+        mode == SyncBadgeMode.SYNCING -> "Sincronizando com o Google Drive"
+        isFirstSyncChoice -> "Ação necessária na sincronização"
+        else -> "Erro na sincronização com o Google Drive"
+    }
+
+    Surface(
+        shape = CircleShape,
+        color = if (isError) colors.errorContainer else colors.surfaceContainerLowest.copy(alpha = 0.72f),
+        contentColor = if (isError) colors.onErrorContainer else colors.onSurface,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClick = onClick)
+                .semantics { contentDescription = label },
+            contentAlignment = Alignment.Center,
+        ) {
+            when (mode) {
+                SyncBadgeMode.SYNCING -> CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                )
+
+                SyncBadgeMode.ERROR -> Icon(
+                    imageVector = Icons.Default.SyncProblem,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+
+                SyncBadgeMode.HIDDEN -> Unit
+            }
+        }
     }
 }
 

@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import kotlinx.coroutines.runBlocking
 import mihon.desktop.ui.KybioDesktopApp
 import mihon.desktop.ui.PipReaderSession
 import mihon.desktop.ui.reader.ReaderScreen
@@ -77,6 +78,10 @@ fun main() {
         Window(
             onCloseRequest = {
                 pipSession = null
+                // Flush pending cloud edits within a bounded window so exit never hangs offline.
+                runBlocking {
+                    container.syncCoordinator.flushOnExit(timeoutMs = 4_000L)
+                }
                 container.close()
                 exitApplication()
             },

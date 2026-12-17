@@ -46,6 +46,8 @@ import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import kotlinx.coroutines.launch
+import mihon.core.sync.SyncTrigger
+import mihon.core.sync.SyncUiState
 import mihon.desktop.DesktopAppContainer
 import mihon.desktop.ui.browse.BrowseScreen
 import mihon.desktop.ui.browse.GlobalSearchScreen
@@ -56,6 +58,7 @@ import mihon.desktop.ui.home.HomeScreen
 import mihon.desktop.ui.library.LibraryScreen
 import mihon.desktop.ui.manga.MangaDetailScreen
 import mihon.desktop.ui.reader.ReaderScreen
+import mihon.desktop.ui.settings.FirstSyncChoiceDialog
 import mihon.desktop.ui.settings.SettingsScreen
 import mihon.desktop.ui.theme.DESKTOP_DARK_THEME_KEY
 import mihon.desktop.ui.theme.KybioTheme
@@ -125,8 +128,20 @@ fun KybioDesktopApp(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var cloudflareRequest by remember { mutableStateOf<CloudflareChallengeRequest?>(null) }
+    val syncState by container.syncCoordinator.state.collectAsState()
+    var firstSyncDismissed by remember { mutableStateOf(false) }
     val homeRecommendations =
         remember(container) { HomeRecommendationsState(container.networkHelper.client, container.json, scope) }
+
+    LaunchedEffect(container) {
+        val _ = container.syncCoordinator.syncNow(SyncTrigger.APP_START)
+    }
+
+    LaunchedEffect(syncState) {
+        if (syncState !is SyncUiState.NeedsFirstSyncChoice) {
+            firstSyncDismissed = false
+        }
+    }
 
     fun showMessage(message: String) {
         scope.launch {
@@ -257,6 +272,8 @@ fun KybioDesktopApp(
                                 currentTab = currentTab,
                                 onSelectTab = { currentTab = it },
                                 onSearch = { query -> pushRoute(OverlayRoute.GlobalSearch(query)) },
+                                syncState = syncState,
+                                onSyncStatusClick = { currentTab = MainTab.Settings },
                             )
                         }
                         Column(modifier = Modifier.fillMaxSize()) {
@@ -346,6 +363,25 @@ fun KybioDesktopApp(
                     request = request,
                     onDismiss = { cloudflareRequest = null },
                     onShowMessage = ::showMessage,
+                )
+            }
+
+            val firstSyncChoice = syncState as? SyncUiState.NeedsFirstSyncChoice
+            if (firstSyncChoice != null && !firstSyncDismissed) {
+                FirstSyncChoiceDialog(
+                    local = firstSyncChoice.local,
+                    remote = firstSyncChoice.remote,
+                    onChoose = { resolution ->
+                        firstSyncDismissed = false
+                        scope.launch {
+                            container.syncCoordinator.resolveFirstSync(resolution)
+                                .onSuccess { showMessage("Sincronização inicial concluída") }
+                                .onFailure { error ->
+                                    showMessage("Falha ao sincronizar: ${error.message ?: error::class.simpleName}")
+                                }
+                        }
+                    },
+                    onDismiss = { firstSyncDismissed = true },
                 )
             }
         }

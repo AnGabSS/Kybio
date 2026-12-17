@@ -96,6 +96,11 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.headlineMedium,
             )
 
+            CloudSyncSettingsCard(
+                container = container,
+                onShowMessage = onShowMessage,
+            )
+
             SettingsSectionCard(title = "Backup e Progresso (.tachibk)") {
                 Text(
                     text = "Compatível com o Kybio no Android. Exporta ou restaura biblioteca, " +
@@ -193,6 +198,7 @@ fun SettingsScreen(
                                         val restorer = container.createBackupRestorer(progressListener = listener)
                                         restorer.restore(platformFile, RestoreOptions())
                                     }
+                                    container.syncCoordinator.markLocalDirty()
 
                                     val summary = buildString {
                                         append("Backup restaurado com sucesso")
@@ -336,7 +342,10 @@ fun SettingsScreen(
                     }
                     Switch(
                         checked = hideHentai,
-                        onCheckedChange = { enabled -> hideHentaiPref.set(enabled) },
+                        onCheckedChange = { enabled ->
+                            hideHentaiPref.set(enabled)
+                            container.syncCoordinator.markLocalDirty()
+                        },
                     )
                 }
 
@@ -363,7 +372,10 @@ fun SettingsScreen(
                     }
                     Switch(
                         checked = hideViolence,
-                        onCheckedChange = { enabled -> hideViolencePref.set(enabled) },
+                        onCheckedChange = { enabled ->
+                            hideViolencePref.set(enabled)
+                            container.syncCoordinator.markLocalDirty()
+                        },
                     )
                 }
             }

@@ -614,7 +614,10 @@ private fun ExtensionsTab(
                         ) {
                             FilterChip(
                                 selected = !hideHentai,
-                                onClick = { hideHentaiPref.set(!hideHentai) },
+                                onClick = {
+                                    hideHentaiPref.set(!hideHentai)
+                                    container.syncCoordinator.markLocalDirty()
+                                },
                                 label = { Text("+18") },
                             )
                             OutlinedButton(
