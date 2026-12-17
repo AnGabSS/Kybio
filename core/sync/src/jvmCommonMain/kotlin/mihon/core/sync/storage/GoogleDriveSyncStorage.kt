@@ -327,25 +327,29 @@ class GoogleDriveSyncStorage(
         onResponse: (Response) -> T,
     ): T {
         val initialToken = oauthClient.getValidAccessToken(forceRefresh = false)
-        val initialResponse = withContext(Dispatchers.IO) {
-            httpClient.newCall(buildRequest(initialToken)).await()
-        }
-
-        if (initialResponse.code != 401) {
-            return initialResponse.use(onResponse)
-        }
-
-        initialResponse.close()
-        val refreshedToken = oauthClient.getValidAccessToken(forceRefresh = true)
-        val retryResponse = withContext(Dispatchers.IO) {
-            httpClient.newCall(buildRequest(refreshedToken)).await()
-        }
-
-        return retryResponse.use { response ->
-            if (response.code == 401) {
-                throw AuthExpiredException("Google Drive authorization expired (HTTP 401)")
+        val initialResult = withContext(Dispatchers.IO) {
+            httpClient.newCall(buildRequest(initialToken)).await().use { response ->
+                if (response.code == 401) {
+                    AuthenticatedCallResult.RetryAuth
+                } else {
+                    AuthenticatedCallResult.Completed(onResponse(response))
+                }
             }
-            onResponse(response)
+        }
+
+        return when (initialResult) {
+            is AuthenticatedCallResult.Completed -> initialResult.value
+            AuthenticatedCallResult.RetryAuth -> {
+                val refreshedToken = oauthClient.getValidAccessToken(forceRefresh = true)
+                withContext(Dispatchers.IO) {
+                    httpClient.newCall(buildRequest(refreshedToken)).await().use { response ->
+                        if (response.code == 401) {
+                            throw AuthExpiredException("Google Drive authorization expired (HTTP 401)")
+                        }
+                        onResponse(response)
+                    }
+                }
+            }
         }
     }
 
@@ -404,6 +408,11 @@ class GoogleDriveSyncStorage(
     private fun parseHistoryTimestamp(name: String): Long? {
         if (!isHistoryFileName(name)) return null
         return name.removePrefix(HISTORY_FILE_PREFIX).removeSuffix(FILE_EXTENSION).toLongOrNull()
+    }
+
+    private sealed interface AuthenticatedCallResult<out T> {
+        data object RetryAuth : AuthenticatedCallResult<Nothing>
+        data class Completed<T>(val value: T) : AuthenticatedCallResult<T>
     }
 
     @Serializable

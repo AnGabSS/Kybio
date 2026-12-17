@@ -6,7 +6,9 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldStartWith
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -15,14 +17,19 @@ import mihon.core.sync.auth.GoogleOAuthConfig
 import mihon.core.sync.auth.OAuthTokens
 import mihon.core.sync.auth.SyncTokenStore
 import okhttp3.Interceptor
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
+import okio.BufferedSource
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Instant
 
@@ -304,10 +311,49 @@ class GoogleDriveSyncStorageTest {
         refreshCount.get() shouldBe 2
     }
 
+    @Test
+    fun `response bodies are read on IO dispatcher rather than caller thread for initial and 401 retry calls`() =
+        runTest {
+            val drive = FakeGoogleDriveServer()
+            drive.putFile(
+                id = "latest-1",
+                name = "kybio-sync-latest.kbs",
+                bytes = byteArrayOf(1, 2, 3),
+                revisionId = "rev-1",
+                modifiedTime = "2026-12-17T11:00:00Z",
+            )
+            val bodyReadThreads = CopyOnWriteArrayList<String>()
+            val storage = createStorage(
+                drive = drive,
+                onBodyRead = { threadName -> bodyReadThreads += threadName },
+            )
+
+            val callerThreadName = "caller-main-thread"
+            Executors.newSingleThreadExecutor { runnable ->
+                Thread(runnable, callerThreadName)
+            }.asCoroutineDispatcher().use { callerDispatcher ->
+                withContext(callerDispatcher) {
+                    val snapshot = storage.fetchLatest()
+                    snapshot?.bytes shouldBe byteArrayOf(1, 2, 3)
+
+                    drive.requiredBearerToken = "refreshed-access"
+                    val updated = storage.uploadLatest(
+                        bytes = byteArrayOf(4, 5, 6),
+                        expectedRevisionId = snapshot?.revisionId,
+                    )
+                    updated.revisionId shouldBe "rev-2"
+                }
+            }
+
+            (bodyReadThreads.size >= 4) shouldBe true
+            bodyReadThreads.none { it == callerThreadName } shouldBe true
+        }
+
     private fun createStorage(
         drive: FakeGoogleDriveServer,
         clockEpochMs: () -> Long = { 1_700_000_000_000L },
         onTokenRefresh: () -> String = { "refreshed-access" },
+        onBodyRead: ((String) -> Unit)? = null,
     ): GoogleDriveSyncStorage {
         val tokenStore = InMemorySyncTokenStore(
             OAuthTokens(
@@ -336,7 +382,16 @@ class GoogleDriveSyncStorageTest {
                                 """.trimIndent(),
                             )
                         }
-                        "www.googleapis.com" -> drive.handle(request)
+                        "www.googleapis.com" -> {
+                            val response = drive.handle(request)
+                            if (onBodyRead == null) {
+                                response
+                            } else {
+                                response.newBuilder()
+                                    .body(ThreadRecordingResponseBody(response.body, onBodyRead))
+                                    .build()
+                            }
+                        }
                         else -> error("Unexpected host: ${request.url}")
                     }
                 },
@@ -643,6 +698,24 @@ class GoogleDriveSyncStorageTest {
 
         override suspend fun clear() {
             this.tokens = null
+        }
+    }
+
+    private class ThreadRecordingResponseBody(
+        private val delegate: ResponseBody,
+        private val onSourceRead: (String) -> Unit,
+    ) : ResponseBody() {
+        override fun contentType(): MediaType? = delegate.contentType()
+
+        override fun contentLength(): Long = delegate.contentLength()
+
+        override fun source(): BufferedSource {
+            onSourceRead(Thread.currentThread().name)
+            return delegate.source()
+        }
+
+        override fun close() {
+            delegate.close()
         }
     }
 }
