@@ -140,6 +140,7 @@ fun HistoryScreen(
                                     withContext(Dispatchers.IO) {
                                         container.historyRepository.resetHistory(item.id)
                                     }
+                                    container.syncCoordinator.markLocalDirty()
                                     onShowMessage("Entrada removida do histórico")
                                 }
                             },

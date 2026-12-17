@@ -43,12 +43,17 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import mihon.core.sync.FirstSyncResolution
 import mihon.core.sync.SnapshotSummary
 import mihon.core.sync.SyncError
@@ -60,10 +65,22 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.WeakHashMap
 
 private val SYNC_TIMESTAMP_FORMATTER = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
 private val PT_BR_LOCALE: Locale = Locale.forLanguageTag("pt-BR")
 private const val MAX_DISPLAYED_CLOUD_VERSIONS = 5
+
+private class CloudSyncOperationState {
+    val isConnecting = MutableStateFlow(false)
+    val isActionBusy = MutableStateFlow(false)
+}
+
+private val operationStates = WeakHashMap<DesktopAppContainer, CloudSyncOperationState>()
+
+private fun DesktopAppContainer.syncOperationState(): CloudSyncOperationState = synchronized(operationStates) {
+    operationStates.getOrPut(this) { CloudSyncOperationState() }
+}
 
 enum class SyncBadgeMode {
     HIDDEN,
@@ -83,14 +100,30 @@ fun syncBadgeModeFor(state: SyncUiState): SyncBadgeMode = when (state) {
     -> SyncBadgeMode.ERROR
 }
 
+internal suspend fun disconnectCloudSync(
+    disconnectOAuth: suspend () -> Unit,
+    onCoordinatorDisconnected: suspend () -> Unit,
+) {
+    try {
+        disconnectOAuth()
+    } finally {
+        withContext(NonCancellable) {
+            onCoordinatorDisconnected()
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CloudSyncSettingsCard(
     container: DesktopAppContainer,
     onShowMessage: (String) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
+    val latestShowMessage by rememberUpdatedState(onShowMessage)
     val syncState by container.syncCoordinator.state.collectAsState()
+    val opState = remember(container) { container.syncOperationState() }
+    val isConnecting by opState.isConnecting.collectAsState()
+    val isActionBusy by opState.isActionBusy.collectAsState()
 
     val connectedEmailPref = remember(container) { container.syncPreferences.connectedEmail() }
     val connectedEmail by connectedEmailPref.changes().collectAsState(initial = connectedEmailPref.get())
@@ -99,8 +132,6 @@ fun CloudSyncSettingsCard(
     val lastSyncPref = remember(container) { container.syncPreferences.lastSyncAt() }
     val lastSyncAtEpochMs by lastSyncPref.changes().collectAsState(initial = lastSyncPref.get())
 
-    var isConnecting by remember { mutableStateOf(false) }
-    var isActionBusy by remember { mutableStateOf(false) }
     var showVersionHistoryDialog by remember { mutableStateOf(false) }
     var showDisconnectDialog by remember { mutableStateOf(false) }
     var showForcePushDialog by remember { mutableStateOf(false) }
@@ -109,26 +140,62 @@ fun CloudSyncSettingsCard(
 
     val isSyncBusy = isConnecting || isActionBusy || syncState is SyncUiState.Syncing
 
+    suspend fun showMessageOnMain(message: String) {
+        withContext(Dispatchers.Main) {
+            latestShowMessage(message)
+        }
+    }
+
     fun connectGoogleAccount() {
-        if (isSyncBusy || !container.isCloudSyncConfigured) return
-        scope.launch {
-            isConnecting = true
+        if (!container.isCloudSyncConfigured || isActionBusy || syncState is SyncUiState.Syncing) return
+        if (!opState.isConnecting.compareAndSet(false, true)) return
+        // Launch on app scope so leaving Settings during OAuth sign-in does not cancel the flow.
+        container.scope.launch {
             try {
                 val signInResult = container.desktopGoogleAuthProvider.signIn()
-                signInResult.onSuccess { tokens ->
-                    container.syncCoordinator.onConnected(tokens.accountEmail)
-                    val message = when (container.syncCoordinator.state.value) {
-                        is SyncUiState.Idle -> "Google Drive conectado e sincronizado"
-                        is SyncUiState.NeedsFirstSyncChoice -> "Conta conectada. Escolha como combinar seus dados."
-                        is SyncUiState.Error -> "Conta conectada, mas houve um erro ao sincronizar."
-                        else -> "Conta Google conectada"
-                    }
-                    onShowMessage(message)
-                }.onFailure { error ->
-                    onShowMessage("Falha ao conectar: ${error.message ?: error::class.simpleName}")
-                }
+                val message = signInResult.fold(
+                    onSuccess = { tokens ->
+                        container.syncCoordinator.onConnected(tokens.accountEmail)
+                        when (container.syncCoordinator.state.value) {
+                            is SyncUiState.Idle -> "Google Drive conectado e sincronizado"
+                            is SyncUiState.NeedsFirstSyncChoice ->
+                                "Conta conectada. Escolha como combinar seus dados."
+                            is SyncUiState.Error -> "Conta conectada, mas houve um erro ao sincronizar."
+                            else -> "Conta Google conectada"
+                        }
+                    },
+                    onFailure = { error ->
+                        "Falha ao conectar: ${error.message ?: error::class.simpleName}"
+                    },
+                )
+                showMessageOnMain(message)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showMessageOnMain("Falha ao conectar: ${e.message ?: e::class.simpleName}")
             } finally {
-                isConnecting = false
+                opState.isConnecting.value = false
+            }
+        }
+    }
+
+    fun launchSyncAction(
+        block: suspend () -> String?,
+    ) {
+        if (isConnecting || syncState is SyncUiState.Syncing) return
+        if (!opState.isActionBusy.compareAndSet(false, true)) return
+        container.scope.launch {
+            try {
+                val message = block()
+                if (message != null) {
+                    showMessageOnMain(message)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showMessageOnMain("Erro na operação de sincronização: ${e.message ?: e::class.simpleName}")
+            } finally {
+                opState.isActionBusy.value = false
             }
         }
     }
@@ -264,6 +331,7 @@ fun CloudSyncSettingsCard(
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                     Button(
+                                        enabled = !isSyncBusy,
                                         onClick = { showManualFirstSyncDialog = true },
                                     ) {
                                         Text("Escolher como sincronizar")
@@ -347,23 +415,19 @@ fun CloudSyncSettingsCard(
                     Button(
                         enabled = !isSyncBusy,
                         onClick = {
-                            scope.launch {
-                                isActionBusy = true
-                                try {
-                                    container.syncCoordinator.syncNow(SyncTrigger.MANUAL)
-                                        .onSuccess {
-                                            if (container.syncCoordinator.state.value is SyncUiState.Idle) {
-                                                onShowMessage("Sincronização concluída")
-                                            }
+                            launchSyncAction {
+                                container.syncCoordinator.syncNow(SyncTrigger.MANUAL).fold(
+                                    onSuccess = {
+                                        if (container.syncCoordinator.state.value is SyncUiState.Idle) {
+                                            "Sincronização concluída"
+                                        } else {
+                                            null
                                         }
-                                        .onFailure { error ->
-                                            onShowMessage(
-                                                "Falha ao sincronizar: ${error.message ?: error::class.simpleName}",
-                                            )
-                                        }
-                                } finally {
-                                    isActionBusy = false
-                                }
+                                    },
+                                    onFailure = { error ->
+                                        "Falha ao sincronizar: ${error.message ?: error::class.simpleName}"
+                                    },
+                                )
                             }
                         },
                     ) {
@@ -457,17 +521,13 @@ fun CloudSyncSettingsCard(
             remote = pendingFirstSync.remote,
             onChoose = { resolution ->
                 showManualFirstSyncDialog = false
-                scope.launch {
-                    isActionBusy = true
-                    try {
-                        container.syncCoordinator.resolveFirstSync(resolution)
-                            .onSuccess { onShowMessage("Sincronização inicial concluída") }
-                            .onFailure { error ->
-                                onShowMessage("Falha ao sincronizar: ${error.message ?: error::class.simpleName}")
-                            }
-                    } finally {
-                        isActionBusy = false
-                    }
+                launchSyncAction {
+                    container.syncCoordinator.resolveFirstSync(resolution).fold(
+                        onSuccess = { "Sincronização inicial concluída" },
+                        onFailure = { error ->
+                            "Falha ao sincronizar: ${error.message ?: error::class.simpleName}"
+                        },
+                    )
                 }
             },
             onDismiss = { showManualFirstSyncDialog = false },
@@ -478,7 +538,34 @@ fun CloudSyncSettingsCard(
         CloudVersionHistoryDialog(
             container = container,
             onDismiss = { showVersionHistoryDialog = false },
-            onShowMessage = onShowMessage,
+            onRestoreVersion = { versionId, onFinished ->
+                launchSyncAction {
+                    try {
+                        container.syncCoordinator.restoreCloudVersion(versionId).fold(
+                            onSuccess = {
+                                withContext(Dispatchers.Main) {
+                                    onFinished(true)
+                                }
+                                "Versão restaurada com sucesso"
+                            },
+                            onFailure = { error ->
+                                withContext(Dispatchers.Main) {
+                                    onFinished(false)
+                                }
+                                "Falha ao restaurar versão: ${error.message ?: error::class.simpleName}"
+                            },
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        withContext(Dispatchers.Main) {
+                            onFinished(false)
+                        }
+                        "Falha ao restaurar versão: ${e.message ?: e::class.simpleName}"
+                    }
+                }
+            },
+            isRestoring = isActionBusy,
         )
     }
 
@@ -496,17 +583,12 @@ fun CloudSyncSettingsCard(
                 Button(
                     onClick = {
                         showDisconnectDialog = false
-                        scope.launch {
-                            isActionBusy = true
-                            try {
-                                container.googleOAuthClient.disconnect()
-                                container.syncCoordinator.onDisconnected()
-                                onShowMessage("Google Drive desconectado")
-                            } catch (e: Exception) {
-                                onShowMessage("Falha ao desconectar: ${e.message ?: e::class.simpleName}")
-                            } finally {
-                                isActionBusy = false
-                            }
+                        launchSyncAction {
+                            disconnectCloudSync(
+                                disconnectOAuth = { container.googleOAuthClient.disconnect() },
+                                onCoordinatorDisconnected = { container.syncCoordinator.onDisconnected() },
+                            )
+                            "Google Drive desconectado"
                         }
                     },
                 ) {
@@ -535,19 +617,13 @@ fun CloudSyncSettingsCard(
                 Button(
                     onClick = {
                         showForcePushDialog = false
-                        scope.launch {
-                            isActionBusy = true
-                            try {
-                                container.syncCoordinator.forcePush()
-                                    .onSuccess { onShowMessage("Dados deste aparelho enviados para a nuvem") }
-                                    .onFailure { error ->
-                                        onShowMessage(
-                                            "Falha ao enviar dados: ${error.message ?: error::class.simpleName}",
-                                        )
-                                    }
-                            } finally {
-                                isActionBusy = false
-                            }
+                        launchSyncAction {
+                            container.syncCoordinator.forcePush().fold(
+                                onSuccess = { "Dados deste aparelho enviados para a nuvem" },
+                                onFailure = { error ->
+                                    "Falha ao enviar dados: ${error.message ?: error::class.simpleName}"
+                                },
+                            )
                         }
                     },
                 ) {
@@ -576,19 +652,13 @@ fun CloudSyncSettingsCard(
                 Button(
                     onClick = {
                         showForcePullDialog = false
-                        scope.launch {
-                            isActionBusy = true
-                            try {
-                                container.syncCoordinator.forcePull()
-                                    .onSuccess { onShowMessage("Dados restaurados a partir da nuvem") }
-                                    .onFailure { error ->
-                                        onShowMessage(
-                                            "Falha ao baixar dados: ${error.message ?: error::class.simpleName}",
-                                        )
-                                    }
-                            } finally {
-                                isActionBusy = false
-                            }
+                        launchSyncAction {
+                            container.syncCoordinator.forcePull().fold(
+                                onSuccess = { "Dados restaurados a partir da nuvem" },
+                                onFailure = { error ->
+                                    "Falha ao baixar dados: ${error.message ?: error::class.simpleName}"
+                                },
+                            )
                         }
                     },
                 ) {
@@ -717,12 +787,11 @@ private fun SnapshotSummaryBox(
 @Composable
 private fun CloudVersionHistoryDialog(
     container: DesktopAppContainer,
+    isRestoring: Boolean,
     onDismiss: () -> Unit,
-    onShowMessage: (String) -> Unit,
+    onRestoreVersion: (versionId: String, onFinished: (Boolean) -> Unit) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     var isLoading by remember { mutableStateOf(true) }
-    var isRestoring by remember { mutableStateOf(false) }
     var versions by remember { mutableStateOf<List<RemoteVersionInfo>>(emptyList()) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var pendingRestoreVersion by remember { mutableStateOf<RemoteVersionInfo?>(null) }
@@ -866,23 +935,10 @@ private fun CloudVersionHistoryDialog(
                 Button(
                     enabled = !isRestoring,
                     onClick = {
-                        scope.launch {
-                            isRestoring = true
-                            try {
-                                container.syncCoordinator.restoreCloudVersion(version.versionId)
-                                    .onSuccess {
-                                        pendingRestoreVersion = null
-                                        onDismiss()
-                                        onShowMessage("Versão restaurada com sucesso")
-                                    }
-                                    .onFailure { error ->
-                                        pendingRestoreVersion = null
-                                        onShowMessage(
-                                            "Falha ao restaurar versão: ${error.message ?: error::class.simpleName}",
-                                        )
-                                    }
-                            } finally {
-                                isRestoring = false
+                        onRestoreVersion(version.versionId) { succeeded ->
+                            pendingRestoreVersion = null
+                            if (succeeded) {
+                                onDismiss()
                             }
                         }
                     },

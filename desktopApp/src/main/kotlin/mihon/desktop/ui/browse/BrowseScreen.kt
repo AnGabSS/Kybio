@@ -589,6 +589,7 @@ private fun ExtensionsTab(
                                 withContext(Dispatchers.IO) {
                                     container.extensionStoreRepository.remove(repo.indexUrl)
                                 }
+                                container.syncCoordinator.markLocalDirty()
                                 onShowMessage("Repositório removido")
                             }
                         },
@@ -784,6 +785,7 @@ private fun ExtensionsTab(
                                     container.extensionStoreRepository.insert(url)
                                 }
                                 result.onSuccess {
+                                    container.syncCoordinator.markLocalDirty()
                                     repoUrlInput = ""
                                     showAddRepoDialog = false
                                     onShowMessage("Repositório adicionado")

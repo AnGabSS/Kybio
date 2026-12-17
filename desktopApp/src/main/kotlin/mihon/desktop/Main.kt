@@ -36,13 +36,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import mihon.desktop.ui.KybioDesktopApp
 import mihon.desktop.ui.PipReaderSession
 import mihon.desktop.ui.reader.ReaderScreen
 import mihon.desktop.ui.theme.DESKTOP_DARK_THEME_KEY
 import mihon.desktop.ui.theme.KybioTheme
 import java.awt.Cursor
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.imageio.ImageIO
 
 private val DEFAULT_WINDOW_SIZE = DpSize(1280.dp, 820.dp)
@@ -55,6 +62,32 @@ private val PIP_MAX_HEIGHT = 1200.dp
 private fun loadAppIcon(): BitmapPainter {
     val image = object {}.javaClass.getResourceAsStream("/kybio.png").use { stream -> ImageIO.read(stream) }
     return BitmapPainter(image.toComposeImageBitmap())
+}
+
+internal fun startBoundedExitFlush(
+    isClosing: AtomicBoolean,
+    onBeforeFlush: () -> Unit,
+    flush: suspend () -> Unit,
+    closeContainer: () -> Unit,
+    exitApp: () -> Unit,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
+): Job? {
+    if (!isClosing.compareAndSet(false, true)) return null
+    onBeforeFlush()
+    return CoroutineScope(ioDispatcher).launch {
+        try {
+            flush()
+        } finally {
+            try {
+                closeContainer()
+            } finally {
+                withContext(NonCancellable + mainDispatcher) {
+                    exitApp()
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -74,16 +107,18 @@ fun main() {
         }
         val darkTheme by darkThemePref.changes().collectAsState(initial = darkThemePref.get())
         val appIcon = remember { loadAppIcon() }
+        val isClosing = remember { AtomicBoolean(false) }
 
         Window(
             onCloseRequest = {
-                pipSession = null
-                // Flush pending cloud edits within a bounded window so exit never hangs offline.
-                runBlocking {
-                    container.syncCoordinator.flushOnExit(timeoutMs = 4_000L)
-                }
-                container.close()
-                exitApplication()
+                // Flush pending cloud edits off the EDT within a bounded window so exit never hangs.
+                val _ = startBoundedExitFlush(
+                    isClosing = isClosing,
+                    onBeforeFlush = { pipSession = null },
+                    flush = { container.syncCoordinator.flushOnExit(timeoutMs = 4_000L) },
+                    closeContainer = { container.close() },
+                    exitApp = ::exitApplication,
+                )
             },
             title = "Kybio",
             icon = appIcon,

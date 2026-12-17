@@ -292,13 +292,19 @@ fun SourceBrowseScreen(
 
                 FilterChip(
                     selected = hideHentai,
-                    onClick = { hideHentaiPref.set(!hideHentai) },
+                    onClick = {
+                        hideHentaiPref.set(!hideHentai)
+                        container.syncCoordinator.markLocalDirty()
+                    },
                     label = { Text("Sem Hentai") },
                 )
 
                 FilterChip(
                     selected = hideViolence,
-                    onClick = { hideViolencePref.set(!hideViolence) },
+                    onClick = {
+                        hideViolencePref.set(!hideViolence)
+                        container.syncCoordinator.markLocalDirty()
+                    },
                     label = { Text("Sem Violência") },
                 )
             }

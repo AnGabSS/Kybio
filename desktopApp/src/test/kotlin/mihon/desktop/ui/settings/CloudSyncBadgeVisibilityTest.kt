@@ -1,7 +1,10 @@
 package mihon.desktop.ui.settings
 
 import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.longs.shouldBeLessThan
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.coroutines.CompletableDeferred
@@ -24,6 +27,7 @@ import mihon.core.sync.storage.RemoteRevision
 import mihon.core.sync.storage.RemoteSnapshot
 import mihon.core.sync.storage.RemoteVersionInfo
 import mihon.core.sync.storage.SyncStorage
+import mihon.desktop.startBoundedExitFlush
 import mihon.domain.sync.model.SyncSnapshot
 import mihon.domain.sync.repository.SyncRepository
 import mihon.domain.sync.service.SyncPreferences
@@ -33,6 +37,9 @@ import org.junit.jupiter.api.io.TempDir
 import tachiyomi.core.common.preference.JvmPreferenceStore
 import java.io.File
 import java.nio.file.Path
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class CloudSyncBadgeVisibilityTest {
 
@@ -151,5 +158,65 @@ class CloudSyncBadgeVisibilityTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    @Test
+    fun `disconnectCloudSync still clears coordinator state when oauth disconnect fails`() = runBlocking<Unit> {
+        val coordinatorDisconnected = AtomicBoolean(false)
+
+        val failure = runCatching {
+            disconnectCloudSync(
+                disconnectOAuth = { error("revoke failed") },
+                onCoordinatorDisconnected = { coordinatorDisconnected.set(true) },
+            )
+        }
+
+        failure.isFailure.shouldBeTrue()
+        coordinatorDisconnected.get().shouldBeTrue()
+    }
+
+    @Test
+    fun `startBoundedExitFlush ignores duplicate close requests and orders flush close and exit`() = runBlocking<Unit> {
+        val isClosing = AtomicBoolean(false)
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val flushCount = AtomicInteger(0)
+        val flushGate = CompletableDeferred<Unit>()
+
+        val firstJob = startBoundedExitFlush(
+            isClosing = isClosing,
+            onBeforeFlush = { events += "before" },
+            flush = {
+                flushCount.incrementAndGet()
+                events += "flush"
+                flushGate.await()
+            },
+            closeContainer = { events += "close" },
+            exitApp = { events += "exit" },
+            ioDispatcher = Dispatchers.IO,
+            mainDispatcher = Dispatchers.Default,
+        )
+        val secondJob = startBoundedExitFlush(
+            isClosing = isClosing,
+            onBeforeFlush = { events += "before-2" },
+            flush = {
+                flushCount.incrementAndGet()
+                events += "flush-2"
+            },
+            closeContainer = { events += "close-2" },
+            exitApp = { events += "exit-2" },
+            ioDispatcher = Dispatchers.IO,
+            mainDispatcher = Dispatchers.Default,
+        )
+
+        firstJob.shouldNotBeNull()
+        secondJob.shouldBeNull()
+
+        flushGate.complete(Unit)
+        withTimeout(2_000L) {
+            firstJob.join()
+        }
+
+        flushCount.get() shouldBe 1
+        events shouldContainExactly listOf("before", "flush", "close", "exit")
     }
 }

@@ -45,7 +45,10 @@ import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import mihon.core.sync.SyncTrigger
 import mihon.core.sync.SyncUiState
 import mihon.desktop.DesktopAppContainer
@@ -372,13 +375,22 @@ fun KybioDesktopApp(
                     local = firstSyncChoice.local,
                     remote = firstSyncChoice.remote,
                     onChoose = { resolution ->
-                        firstSyncDismissed = false
-                        scope.launch {
-                            container.syncCoordinator.resolveFirstSync(resolution)
-                                .onSuccess { showMessage("Sincronização inicial concluída") }
-                                .onFailure { error ->
-                                    showMessage("Falha ao sincronizar: ${error.message ?: error::class.simpleName}")
+                        firstSyncDismissed = true
+                        container.scope.launch {
+                            try {
+                                val result = container.syncCoordinator.resolveFirstSync(resolution)
+                                val message = result.fold(
+                                    onSuccess = { "Sincronização inicial concluída" },
+                                    onFailure = { error ->
+                                        "Falha ao sincronizar: ${error.message ?: error::class.simpleName}"
+                                    },
+                                )
+                                withContext(Dispatchers.Main) {
+                                    showMessage(message)
                                 }
+                            } catch (e: CancellationException) {
+                                throw e
+                            }
                         }
                     },
                     onDismiss = { firstSyncDismissed = true },
