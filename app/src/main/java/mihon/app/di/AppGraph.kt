@@ -25,6 +25,7 @@ import eu.kanade.tachiyomi.data.download.DownloadWorker
 import eu.kanade.tachiyomi.data.library.LibraryUpdateWorker
 import eu.kanade.tachiyomi.data.library.MetadataUpdateWorker
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
+import eu.kanade.tachiyomi.data.sync.AndroidGoogleAuthProvider
 import eu.kanade.tachiyomi.data.track.TrackerManager
 import eu.kanade.tachiyomi.data.updater.AppUpdateChecker
 import eu.kanade.tachiyomi.extension.ExtensionManager
@@ -36,14 +37,21 @@ import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegateImpl
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
+import eu.kanade.tachiyomi.ui.setting.sync.GoogleSyncOAuthCallbackActivity
 import eu.kanade.tachiyomi.ui.setting.track.BaseOAuthLoginActivity
 import eu.kanade.tachiyomi.util.CrashLogUtil
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
 import mihon.core.metro.IsDebugBuild
+import mihon.core.sync.SafetyBackupHook
+import mihon.core.sync.SyncCoordinator
+import mihon.core.sync.auth.GoogleOAuthClient
+import mihon.core.sync.auth.SyncTokenStore
+import mihon.core.sync.storage.SyncStorage
 import mihon.data.cache.ChapterCache
 import mihon.domain.extension.interactor.GetExtensionStoreCountAsFlow
 import mihon.domain.extension.repository.ExtensionStoreRepository
+import mihon.domain.sync.service.SyncPreferences
 import nl.adaptivity.xmlutil.serialization.XML
 import tachiyomi.domain.backup.service.BackupPreferences
 import tachiyomi.domain.category.interactor.GetCategories
@@ -65,6 +73,7 @@ interface AppGraph : ViewModelGraph {
     fun inject(mainActivity: MainActivity)
     fun inject(readerActivity: ReaderActivity)
     fun inject(baseOAuthLoginActivity: BaseOAuthLoginActivity)
+    fun inject(googleSyncOAuthCallbackActivity: GoogleSyncOAuthCallbackActivity)
     fun inject(libraryUpdateWorker: LibraryUpdateWorker)
     fun inject(metadataUpdateWorker: MetadataUpdateWorker)
     fun inject(backupRestoreWorker: BackupRestoreWorker)
@@ -91,6 +100,17 @@ interface AppGraph : ViewModelGraph {
     val privacyPreferences: PrivacyPreferences
     val securityPreferences: SecurityPreferences
     val downloadPreferences: DownloadPreferences
+    val syncPreferences: SyncPreferences
+
+    val syncTokenStore: SyncTokenStore
+    val googleOAuthClient: GoogleOAuthClient
+    val syncStorage: SyncStorage
+    val safetyBackupHook: SafetyBackupHook
+    val syncCoordinator: SyncCoordinator
+    val androidGoogleAuthProvider: AndroidGoogleAuthProvider
+
+    @IsCloudSyncConfigured
+    val isCloudSyncConfigured: Boolean
 
     val crashLogUtil: CrashLogUtil
 

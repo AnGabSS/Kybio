@@ -30,6 +30,33 @@ if (Config.includeTelemetry) {
 }
 
 val keystorePropertiesFile = layout.settingsDirectory.file("keystore.properties").asFile
+val localPropertiesFile = layout.settingsDirectory.file("local.properties").asFile
+val localProperties = Properties().apply {
+    if (localPropertiesFile.exists()) {
+        FileInputStream(localPropertiesFile).use(::load)
+    }
+}
+val googleSyncAndroidClientId = providers.environmentVariable("KYBIO_GOOGLE_ANDROID_CLIENT_ID").orNull
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?: localProperties.getProperty("KYBIO_GOOGLE_ANDROID_CLIENT_ID")
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+    ?: ""
+val googleSyncRedirectScheme = run {
+    val suffix = ".apps.googleusercontent.com"
+    val fallback = "io.github.angabss.kybio.syncauth"
+    if (!googleSyncAndroidClientId.endsWith(suffix)) {
+        fallback
+    } else {
+        val prefix = googleSyncAndroidClientId.removeSuffix(suffix)
+        if (prefix.isBlank() || prefix.any { !(it.isLetterOrDigit() || it == '-' || it == '_') }) {
+            fallback
+        } else {
+            "com.googleusercontent.apps.$prefix"
+        }
+    }
+}
 
 android {
     namespace = "eu.kanade.tachiyomi"
@@ -42,6 +69,11 @@ android {
 
         buildConfigField("boolean", "TELEMETRY_INCLUDED", "${Config.includeTelemetry}")
         buildConfigField("boolean", "UPDATER_ENABLED", "${Config.enableUpdater}")
+        val escapedGoogleSyncClientId = googleSyncAndroidClientId
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "GOOGLE_SYNC_ANDROID_CLIENT_ID", "\"$escapedGoogleSyncClientId\"")
+        manifestPlaceholders["googleSyncRedirectScheme"] = googleSyncRedirectScheme
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -213,6 +245,7 @@ dependencies {
     implementation(projects.core.common)
     implementation(projects.core.metro)
     implementation(projects.core.navigation)
+    implementation(projects.core.sync)
     implementation(projects.coreMetadata)
     implementation(projects.sourceApi)
     implementation(projects.sourceLocal)

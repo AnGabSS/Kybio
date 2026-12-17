@@ -211,6 +211,21 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.setting.sync.GoogleSyncOAuthCallbackActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:scheme="${googleSyncRedirectScheme}"
+                    android:path="/oauth2redirect" />
+            </intent-filter>
+        </activity>
+
         <receiver
             android:name=".data.notification.NotificationReceiver"
             android:exported="false" />
