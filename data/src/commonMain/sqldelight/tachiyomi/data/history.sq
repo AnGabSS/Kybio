@@ -52,6 +52,19 @@ ON CONFLICT(chapter_id) DO UPDATE SET
     read_at = excluded.read_at,
     read_duration = read_duration + excluded.read_duration;
 
+upsertExact:
+INSERT INTO history(manga_id, chapter_id, read_at, read_duration)
+SELECT manga_id, id, :readAt, :readDuration
+FROM chapter
+WHERE id = :chapterId
+ON CONFLICT(chapter_id) DO UPDATE SET
+    read_at = excluded.read_at,
+    read_duration = excluded.read_duration;
+
+deleteByChapterId:
+DELETE FROM history
+WHERE chapter_id = :chapterId;
+
 getReadDuration:
 SELECT coalesce(sum(read_duration), 0)
 FROM history;
