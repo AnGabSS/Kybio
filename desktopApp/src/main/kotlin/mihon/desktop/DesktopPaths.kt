@@ -16,9 +16,13 @@ class DesktopPaths(
     val prefsDir: File = File(dataDir, "prefs")
     val sourcePrefsDir: File = File(prefsDir, "sources")
     val dbDir: File = File(dataDir, "db")
+    val syncDir: File = File(dataDir, "sync")
+    val syncSafetyBackupsDir: File = File(syncDir, "safety_backups")
 
     val appPrefsFile: File = File(prefsDir, "kybio_prefs.json")
     val databaseFile: File = File(dbDir, "tachiyomi.db")
+    val syncBaseFile: File = File(syncDir, "base.kbs")
+    val syncTokensFile: File = File(syncDir, "tokens.json")
     val httpCacheDir: File = File(cacheDir, "http")
     val cookiesFile: File = File(cacheDir, "cookies.json")
 
@@ -30,6 +34,8 @@ class DesktopPaths(
             prefsDir,
             sourcePrefsDir,
             dbDir,
+            syncDir,
+            syncSafetyBackupsDir,
             cacheDir,
             httpCacheDir,
         ).forEach { dir ->

@@ -1,5 +1,6 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
 
 plugins {
     kotlin("jvm")
@@ -54,11 +55,58 @@ tasks.withType<Test> {
     useJUnitPlatform()
 }
 
+val generatedSyncOAuthDir = layout.buildDirectory.dir("generated/resources/syncOAuth")
+val localPropertiesFile = layout.settingsDirectory.file("local.properties")
+val envGoogleClientId = providers.environmentVariable("KYBIO_GOOGLE_DESKTOP_CLIENT_ID")
+val envGoogleClientSecret = providers.environmentVariable("KYBIO_GOOGLE_DESKTOP_CLIENT_SECRET")
+
+val generateSyncOAuthConfig = tasks.register("generateSyncOAuthConfig") {
+    inputs.file(localPropertiesFile).optional().withPathSensitivity(PathSensitivity.NONE)
+    inputs.property("envGoogleClientId", envGoogleClientId.orElse(""))
+    inputs.property("envGoogleClientSecret", envGoogleClientSecret.orElse(""))
+    outputs.dir(generatedSyncOAuthDir)
+
+    doLast {
+        val localProps = Properties()
+        val propsFile = localPropertiesFile.asFile
+        if (propsFile.exists()) {
+            propsFile.inputStream().use { localProps.load(it) }
+        }
+        val clientId = envGoogleClientId.orNull?.trim()?.takeIf { it.isNotEmpty() }
+            ?: localProps.getProperty("KYBIO_GOOGLE_DESKTOP_CLIENT_ID")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: ""
+        val clientSecret = envGoogleClientSecret.orNull?.trim()?.takeIf { it.isNotEmpty() }
+            ?: localProps.getProperty("KYBIO_GOOGLE_DESKTOP_CLIENT_SECRET")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: ""
+
+        val outputDir = generatedSyncOAuthDir.get().asFile
+        outputDir.mkdirs()
+        val generatedProps = Properties().apply {
+            if (clientId.isNotEmpty()) {
+                setProperty("KYBIO_GOOGLE_DESKTOP_CLIENT_ID", clientId)
+            }
+            if (clientSecret.isNotEmpty()) {
+                setProperty("KYBIO_GOOGLE_DESKTOP_CLIENT_SECRET", clientSecret)
+            }
+        }
+        File(outputDir, "kybio-sync-oauth.properties").outputStream().use { stream ->
+            generatedProps.store(stream, "Generated Kybio Desktop Google OAuth configuration")
+        }
+    }
+}
+
+sourceSets {
+    main {
+        resources.srcDir(generateSyncOAuthConfig)
+    }
+}
+
 dependencies {
     implementation(projects.core.common)
     implementation(projects.core.metro)
     implementation(projects.core.archive)
     implementation(projects.core.backup)
+    implementation(projects.core.sync)
     implementation(projects.coreMetadata)
     implementation(projects.domain)
     implementation(projects.data)

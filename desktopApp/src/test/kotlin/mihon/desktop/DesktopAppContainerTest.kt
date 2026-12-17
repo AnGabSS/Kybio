@@ -8,6 +8,8 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotBeBlank
 import kotlinx.coroutines.test.runTest
+import mihon.core.sync.SyncUiState
+import mihon.desktop.sync.DesktopSyncOAuthConfig
 import okio.Path.Companion.toOkioPath
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -34,6 +36,13 @@ class DesktopAppContainerTest {
             container.storageManager.getLocalSourceDirectory().shouldNotBeNull().exists().shouldBeTrue()
             container.storageManager.getAutomaticBackupsDirectory().shouldNotBeNull().exists().shouldBeTrue()
             container.storageManager.getDownloadsDirectory().shouldNotBeNull().exists().shouldBeTrue()
+            container.paths.syncDir.exists().shouldBeTrue()
+            container.paths.syncSafetyBackupsDir.exists().shouldBeTrue()
+
+            // Cloud sync wiring initializes cleanly even without OAuth credentials
+            container.isCloudSyncConfigured shouldBe (DesktopSyncOAuthConfig.load() != null)
+            container.syncCoordinator.state.value shouldBe SyncUiState.Disconnected
+            container.syncPreferences.deviceId().get().shouldNotBeBlank()
 
             // LocalSource is registered in JvmSourceManager
             container.sourceManager.get(LocalSource.ID) shouldBe container.localSource

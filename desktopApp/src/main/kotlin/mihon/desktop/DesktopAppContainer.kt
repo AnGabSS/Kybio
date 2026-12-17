@@ -30,10 +30,23 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
+import mihon.core.sync.BackupCreatorSafetyHook
+import mihon.core.sync.LocalBaseSnapshotStore
+import mihon.core.sync.SyncCoordinator
+import mihon.core.sync.auth.GoogleOAuthClient
+import mihon.core.sync.auth.GoogleOAuthConfig
+import mihon.core.sync.codec.SyncSnapshotCodec
+import mihon.core.sync.merge.ThreeWaySyncMerger
+import mihon.core.sync.storage.GoogleDriveSyncStorage
 import mihon.data.database.DatabaseRepositoryImpl
 import mihon.data.extension.repository.ExtensionStoreRepositoryImpl
 import mihon.data.extension.service.ExtensionStoreService
+import mihon.data.sync.SyncRepositoryImpl
+import mihon.desktop.sync.DesktopGoogleAuthProvider
+import mihon.desktop.sync.DesktopSyncOAuthConfig
+import mihon.desktop.sync.DesktopSyncTokenStore
 import mihon.domain.extension.interactor.GetExtensionStores
+import mihon.domain.sync.service.SyncPreferences
 import mihon.extension.compat.jvm.DexToJarConverter
 import mihon.extension.compat.jvm.JvmExtensionLoader
 import mihon.extension.compat.jvm.JvmExtensionManager
@@ -147,6 +160,15 @@ class DesktopAppContainer(
     val backupFileValidator: BackupFileValidator
     val backupCreator: BackupCreator
     val backupRestorer: BackupRestorer
+
+    val syncPreferences: SyncPreferences
+    val syncRepository: SyncRepositoryImpl
+    val syncTokenStore: DesktopSyncTokenStore
+    val googleOAuthClient: GoogleOAuthClient
+    val googleDriveSyncStorage: GoogleDriveSyncStorage
+    val syncCoordinator: SyncCoordinator
+    val desktopGoogleAuthProvider: DesktopGoogleAuthProvider
+    val isCloudSyncConfigured: Boolean
 
     init {
         paths.ensureDirectories()
@@ -291,6 +313,60 @@ class DesktopAppContainer(
             backupFileValidator = backupFileValidator,
         )
         backupRestorer = createBackupRestorer()
+
+        syncPreferences = SyncPreferences(preferenceStore)
+        syncRepository = SyncRepositoryImpl(
+            database = database,
+            mangaRepository = mangaRepository,
+            chapterRepository = chapterRepository,
+            categoryRepository = categoryRepository,
+            historyRepository = historyRepository,
+            trackRepository = trackRepository,
+            extensionStoreRepository = extensionStoreRepository,
+            stubSourceRepository = stubSourceRepository,
+            sourceManager = sourceManager,
+            preferenceStore = preferenceStore,
+        )
+        syncTokenStore = DesktopSyncTokenStore(
+            tokenFile = paths.syncTokensFile,
+            json = json,
+        )
+        val oauthConfig = DesktopSyncOAuthConfig.load()
+        isCloudSyncConfigured = oauthConfig != null
+        googleOAuthClient = GoogleOAuthClient(
+            httpClient = networkHelper.client,
+            tokenStore = syncTokenStore,
+            config = oauthConfig ?: GoogleOAuthConfig(
+                clientId = "",
+                redirectUri = DesktopSyncOAuthConfig.DEFAULT_REDIRECT_URI,
+            ),
+            json = json,
+        )
+        googleDriveSyncStorage = GoogleDriveSyncStorage(
+            httpClient = networkHelper.client,
+            oauthClient = googleOAuthClient,
+            json = json,
+        )
+        desktopGoogleAuthProvider = DesktopGoogleAuthProvider(
+            oauthClient = googleOAuthClient,
+        )
+        syncCoordinator = SyncCoordinator(
+            scope = scope,
+            syncRepository = syncRepository,
+            codec = SyncSnapshotCodec(protoBuf = protoBuf),
+            merger = ThreeWaySyncMerger(),
+            storage = googleDriveSyncStorage,
+            baseStore = LocalBaseSnapshotStore(paths.syncBaseFile),
+            syncPreferences = syncPreferences,
+            safetyBackupHook = BackupCreatorSafetyHook(
+                backupCreatorProvider = { backupCreator },
+                backupDir = paths.syncSafetyBackupsDir,
+                applicationId = backupAppInfo.applicationId,
+            ),
+            appVersion = System.getProperty("jpackage.app-version")
+                ?.takeIf { it.isNotBlank() }
+                ?: DEFAULT_DESKTOP_APP_VERSION,
+        )
     }
 
     fun createBackupRestorer(
@@ -329,5 +405,9 @@ class DesktopAppContainer(
         scope.cancel()
         extensionManager.close()
         sqlDriver.close()
+    }
+
+    private companion object {
+        const val DEFAULT_DESKTOP_APP_VERSION = "1.0.0"
     }
 }

@@ -1,6 +1,7 @@
 package mihon.desktop
 
 import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -52,5 +53,20 @@ class DesktopPathsTest {
         val paths = DesktopPaths.forAppName("Kybio", "Linux", home.path, emptyMap())
 
         paths.dataDir shouldBe File(home, ".local/share/kybio")
+    }
+
+    @Test
+    fun `ensureDirectories creates sync and safety backup directories`(@TempDir tempDir: File) {
+        val paths = DesktopPaths(
+            dataDir = File(tempDir, "data"),
+            cacheDir = File(tempDir, "cache"),
+        )
+
+        paths.ensureDirectories()
+
+        paths.syncDir.exists().shouldBeTrue()
+        paths.syncSafetyBackupsDir.exists().shouldBeTrue()
+        paths.syncBaseFile.parentFile shouldBe paths.syncDir
+        paths.syncTokensFile.parentFile shouldBe paths.syncDir
     }
 }
