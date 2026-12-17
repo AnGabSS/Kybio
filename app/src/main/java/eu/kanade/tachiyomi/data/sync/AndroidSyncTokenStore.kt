@@ -21,21 +21,72 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.ProviderException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-class AndroidSyncTokenStore(
-    private val context: Context,
+internal interface KeyStoreBackend {
+    fun loadKey(): SecretKey?
+    fun createKey(): SecretKey
+    fun deleteKey()
+}
+
+private object AndroidKeyStoreBackend : KeyStoreBackend {
+
+    private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+    private const val KEY_ALIAS = "kybio_google_sync_tokens_v1"
+    private const val KEY_SIZE_BITS = 256
+
+    override fun loadKey(): SecretKey? {
+        val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+        return keyStore.getKey(KEY_ALIAS, null) as? SecretKey
+    }
+
+    override fun createKey(): SecretKey {
+        val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+        val spec = KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(KEY_SIZE_BITS)
+            .setRandomizedEncryptionRequired(true)
+            .build()
+        keyGenerator.init(spec)
+        return keyGenerator.generateKey()
+    }
+
+    override fun deleteKey() {
+        val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+        if (keyStore.containsAlias(KEY_ALIAS)) {
+            keyStore.deleteEntry(KEY_ALIAS)
+        }
+    }
+}
+
+class AndroidSyncTokenStore internal constructor(
+    private val tokenFileProvider: () -> File,
     private val json: Json,
+    private val keyStoreBackend: KeyStoreBackend,
 ) : SyncTokenStore {
+
+    constructor(
+        context: Context,
+        json: Json,
+    ) : this(
+        tokenFileProvider = { File(context.noBackupFilesDir, TOKEN_FILE_NAME) },
+        json = json,
+        keyStoreBackend = AndroidKeyStoreBackend,
+    )
 
     private val mutex = Mutex()
 
     override suspend fun load(): OAuthTokens? = mutex.withLock {
         withContext(Dispatchers.IO) {
-            val tokenFile = tokenFile()
+            val tokenFile = tokenFileProvider()
             if (!tokenFile.exists()) {
                 return@withContext null
             }
@@ -60,7 +111,7 @@ class AndroidSyncTokenStore(
                     return@withContext null
                 }
 
-                val secretKey = loadExistingSecretKey()
+                val secretKey = keyStoreBackend.loadKey()
                 if (secretKey == null) {
                     logcat(LogPriority.WARN) { "Missing AndroidKeyStore sync key; clearing unreadable tokens" }
                     deleteTokenFiles(tokenFile)
@@ -86,6 +137,11 @@ class AndroidSyncTokenStore(
                 logcat(LogPriority.WARN, e) { "Failed to decrypt sync tokens; clearing" }
                 deleteTokenFiles(tokenFile)
                 null
+            } catch (e: ProviderException) {
+                // KeyMint/TEE devices surface invalidated or corrupted aliases as ProviderException.
+                logcat(LogPriority.WARN, e) { "AndroidKeyStore provider error reading sync tokens; clearing" }
+                deleteTokenFiles(tokenFile)
+                null
             } catch (e: SerializationException) {
                 logcat(LogPriority.WARN, e) { "Failed to parse decrypted sync tokens; clearing" }
                 deleteTokenFiles(tokenFile)
@@ -97,7 +153,7 @@ class AndroidSyncTokenStore(
     override suspend fun save(tokens: OAuthTokens) {
         mutex.withLock {
             withContext(Dispatchers.IO) {
-                val tokenFile = tokenFile()
+                val tokenFile = tokenFileProvider()
                 val parent = tokenFile.parentFile
                 if (parent != null && !parent.exists()) {
                     val _ = parent.mkdirs()
@@ -132,7 +188,7 @@ class AndroidSyncTokenStore(
     override suspend fun clear() {
         mutex.withLock {
             withContext(Dispatchers.IO) {
-                deleteTokenFiles(tokenFile())
+                deleteTokenFiles(tokenFileProvider())
             }
         }
     }
@@ -140,7 +196,12 @@ class AndroidSyncTokenStore(
     private fun encrypt(plaintext: ByteArray): ByteArray {
         return try {
             encryptWithKey(getOrCreateSecretKey(), plaintext)
-        } catch (_: GeneralSecurityException) {
+        } catch (e: GeneralSecurityException) {
+            logcat(LogPriority.WARN, e) { "Sync KeyStore key failed during encrypt; regenerating" }
+            deleteSecretKey()
+            encryptWithKey(getOrCreateSecretKey(), plaintext)
+        } catch (e: ProviderException) {
+            logcat(LogPriority.WARN, e) { "Sync KeyStore provider error during encrypt; regenerating" }
             deleteSecretKey()
             encryptWithKey(getOrCreateSecretKey(), plaintext)
         }
@@ -161,36 +222,17 @@ class AndroidSyncTokenStore(
         return output.toByteArray()
     }
 
-    private fun loadExistingSecretKey(): SecretKey? {
-        val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-        return keyStore.getKey(KEY_ALIAS, null) as? SecretKey
-    }
-
     private fun getOrCreateSecretKey(): SecretKey {
-        loadExistingSecretKey()?.let { return it }
-
-        val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
-        val spec = KeyGenParameterSpec.Builder(
-            KEY_ALIAS,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(KEY_SIZE_BITS)
-            .setRandomizedEncryptionRequired(true)
-            .build()
-        keyGenerator.init(spec)
-        return keyGenerator.generateKey()
+        return keyStoreBackend.loadKey() ?: keyStoreBackend.createKey()
     }
 
     private fun deleteSecretKey() {
         try {
-            val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-            if (keyStore.containsAlias(KEY_ALIAS)) {
-                keyStore.deleteEntry(KEY_ALIAS)
-            }
+            keyStoreBackend.deleteKey()
         } catch (e: GeneralSecurityException) {
             logcat(LogPriority.WARN, e) { "Failed to delete invalidated AndroidKeyStore sync key" }
+        } catch (e: ProviderException) {
+            logcat(LogPriority.WARN, e) { "Provider error deleting invalidated AndroidKeyStore sync key" }
         }
     }
 
@@ -199,15 +241,10 @@ class AndroidSyncTokenStore(
         val _ = Files.deleteIfExists(tempFile(tokenFile).toPath())
     }
 
-    private fun tokenFile(): File = File(context.noBackupFilesDir, TOKEN_FILE_NAME)
-
     private fun tempFile(tokenFile: File): File = File(tokenFile.parentFile, "${tokenFile.name}.tmp")
 
     companion object {
-        private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
-        private const val KEY_ALIAS = "kybio_google_sync_tokens_v1"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
-        private const val KEY_SIZE_BITS = 256
         private const val GCM_TAG_LENGTH_BITS = 128
         private const val FORMAT_VERSION: Byte = 1
         private const val HEADER_SIZE = 2

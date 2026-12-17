@@ -11,6 +11,7 @@ import eu.kanade.tachiyomi.data.backup.create.BackupCreator
 import eu.kanade.tachiyomi.data.sync.AndroidGoogleAuthCallbackParser
 import eu.kanade.tachiyomi.data.sync.AndroidGoogleAuthProvider
 import eu.kanade.tachiyomi.data.sync.AndroidSyncTokenStore
+import eu.kanade.tachiyomi.data.sync.FilePendingPkceSessionStore
 import eu.kanade.tachiyomi.network.NetworkHelper
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -133,11 +134,17 @@ object AppBindings {
     @Provides
     @SingleIn(AppScope::class)
     fun providesAndroidGoogleAuthProvider(
+        context: Context,
         oauthClient: GoogleOAuthClient,
+        json: Json,
         @IsCloudSyncConfigured isConfigured: Boolean,
     ): AndroidGoogleAuthProvider = AndroidGoogleAuthProvider(
         oauthClient = oauthClient,
         isConfigured = isConfigured,
+        pendingSessionStore = FilePendingPkceSessionStore(
+            sessionFile = File(context.noBackupFilesDir, "kybio_sync_pkce.json"),
+            json = json,
+        ),
     )
 
     @Provides
