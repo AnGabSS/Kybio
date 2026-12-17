@@ -1024,6 +1024,158 @@ class SyncRepositoryImplTest {
         }
     }
 
+    @Test
+    fun `applySnapshot clears absent favorited-and-read and read-non-favorite mangas without resurrecting on export`() =
+        runTest {
+            val env = createTestEnv(
+                dbName = "absent-read-clear.db",
+                prefsName = "absent-read-clear-prefs.json",
+            )
+            env.use {
+                env.categoryRepository.insert(NewCategory(name = "Action", flags = 0L))
+                val actionId = env.categoryRepository.getAll().single { it.name == "Action" }.id
+
+                // Absent favorited-and-read manga with categories, scanlators, history, and track
+                val favReadManga = env.mangaRepository.insertNetworkManga(
+                    listOf(
+                        Manga.create().copy(
+                            source = 1L,
+                            url = "/manga/absent-fav-read",
+                            title = "Absent Fav Read",
+                            author = "Cached Author",
+                            favoriteAt = Instant.fromEpochMilliseconds(1_700_000_000_000L),
+                        ),
+                    ),
+                ).single()
+                env.mangaRepository.setMangaCategories(favReadManga.id, listOf(actionId))
+                env.mangaRepository.setExcludedScanlators(favReadManga.id, setOf("BadGroup"))
+                val favChapter = env.chapterRepository.updateFromRemote(
+                    removedIds = emptyList(),
+                    added = listOf(
+                        Chapter.create().copy(
+                            mangaId = favReadManga.id,
+                            url = "/absent-fav/ch1",
+                            name = "Chapter 1",
+                            read = true,
+                            bookmark = true,
+                            lastPageRead = 14,
+                            chapterNumber = 1.0,
+                        ),
+                    ),
+                    updated = emptyList(),
+                ).single()
+                env.historyRepository.upsertHistory(
+                    HistoryUpdate(
+                        chapterId = favChapter.id,
+                        readAt = Instant.fromEpochMilliseconds(1_700_000_100_000L),
+                        sessionReadDuration = 25_000L,
+                    ),
+                )
+                env.trackRepository.upsert(
+                    Track(
+                        id = 0L,
+                        mangaId = favReadManga.id,
+                        trackerId = 1L,
+                        remoteId = 555L,
+                        libraryId = null,
+                        title = "Absent Fav Read",
+                        lastChapterRead = 1.0,
+                        totalChapters = 10L,
+                        status = 1L,
+                        score = 8.0,
+                        remoteUrl = "",
+                        startDate = null,
+                        finishDate = null,
+                        private = false,
+                    ),
+                )
+
+                // Absent read-non-favorite manga with read chapter and history
+                val readNonFavManga = env.mangaRepository.insertNetworkManga(
+                    listOf(
+                        Manga.create().copy(
+                            source = 1L,
+                            url = "/manga/absent-nonfav-read",
+                            title = "Absent NonFav Read",
+                            author = "Other Cached Author",
+                            favoriteAt = null,
+                        ),
+                    ),
+                ).single()
+                val nonFavChapter = env.chapterRepository.updateFromRemote(
+                    removedIds = emptyList(),
+                    added = listOf(
+                        Chapter.create().copy(
+                            mangaId = readNonFavManga.id,
+                            url = "/absent-nonfav/ch1",
+                            name = "Chapter 1",
+                            read = true,
+                            bookmark = true,
+                            lastPageRead = 9,
+                            chapterNumber = 1.0,
+                        ),
+                    ),
+                    updated = emptyList(),
+                ).single()
+                env.historyRepository.upsertHistory(
+                    HistoryUpdate(
+                        chapterId = nonFavChapter.id,
+                        readAt = Instant.fromEpochMilliseconds(1_700_000_200_000L),
+                        sessionReadDuration = 10_000L,
+                    ),
+                )
+
+                // Apply snapshot that keeps the Action category but omits both mangas
+                env.syncRepository.applySnapshot(
+                    SyncSnapshot(
+                        deviceId = "dev-remote",
+                        createdAtEpochMs = 1_700_500_000_000L,
+                        categories = listOf(SyncCategory(name = "Action", order = 0L, flags = 0L)),
+                        mangas = emptyList(),
+                    ),
+                )
+
+                // Cached manga & chapter rows remain, but user state is cleared
+                val clearedFav = env.mangaRepository
+                    .getMangaByUrlAndSourceId("/manga/absent-fav-read", 1L)
+                    .shouldNotBeNull()
+                clearedFav.favorite shouldBe false
+                clearedFav.favoriteAt.shouldBeNull()
+                clearedFav.author shouldBe "Cached Author"
+                env.categoryRepository.getCategoriesByMangaId(clearedFav.id) shouldHaveSize 0
+                env.mangaRepository.getExcludedScanlators(clearedFav.id) shouldHaveSize 0
+                env.trackRepository.getTracksByMangaId(clearedFav.id) shouldHaveSize 0
+                env.historyRepository.getHistoryByMangaId(clearedFav.id) shouldHaveSize 0
+                val clearedFavCh = env.chapterRepository
+                    .getChapterByUrlAndMangaId("/absent-fav/ch1", clearedFav.id)
+                    .shouldNotBeNull()
+                clearedFavCh.read shouldBe false
+                clearedFavCh.bookmark shouldBe false
+                clearedFavCh.lastPageRead shouldBe 0
+
+                val clearedNonFav = env.mangaRepository
+                    .getMangaByUrlAndSourceId("/manga/absent-nonfav-read", 1L)
+                    .shouldNotBeNull()
+                clearedNonFav.favorite shouldBe false
+                clearedNonFav.author shouldBe "Other Cached Author"
+                env.historyRepository.getHistoryByMangaId(clearedNonFav.id) shouldHaveSize 0
+                val clearedNonFavCh = env.chapterRepository
+                    .getChapterByUrlAndMangaId("/absent-nonfav/ch1", clearedNonFav.id)
+                    .shouldNotBeNull()
+                clearedNonFavCh.read shouldBe false
+                clearedNonFavCh.bookmark shouldBe false
+                clearedNonFavCh.lastPageRead shouldBe 0
+
+                // Subsequent exportSnapshot must NOT resurrect either manga
+                val reexported = env.syncRepository.exportSnapshot(
+                    deviceId = "dev-local",
+                    createdAtEpochMs = 1_700_600_000_000L,
+                    appVersion = "1.0.0",
+                )
+                reexported.mangas shouldHaveSize 0
+            }
+        }
+
     private fun createTestEnv(
         dbName: String,
         prefsName: String,

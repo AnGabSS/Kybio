@@ -325,21 +325,11 @@ class SyncRepositoryImpl(
         val deduplicatedMangas = snapshotMangas.distinctBy { it.sourceId to it.url }
         val snapshotKeys = deduplicatedMangas.mapTo(hashSetOf()) { it.sourceId to it.url }
 
-        val localFavorites = mangaRepository.getFavorites()
-        for (localFavorite in localFavorites) {
-            if ((localFavorite.source to localFavorite.url) !in snapshotKeys) {
-                database.mangaQueries.update(
-                    userFavoriteAtSet = true,
-                    userFavoriteAt = null,
-                    userNotes = null,
-                    userReaderFlags = null,
-                    userChapterFlags = null,
-                    stateChapterLastUpdate = null,
-                    stateChapterNextUpdate = null,
-                    stateChapterFetchInterval = null,
-                    stateCoverLastModified = null,
-                    id = localFavorite.id,
-                )
+        val localTrackedMangas = (mangaRepository.getFavorites() + mangaRepository.getReadMangaNotInLibrary())
+            .distinctBy { it.source to it.url }
+        for (localManga in localTrackedMangas) {
+            if ((localManga.source to localManga.url) !in snapshotKeys) {
+                clearAbsentLocalManga(localManga)
             }
         }
 
@@ -352,6 +342,38 @@ class SyncRepositoryImpl(
             reconcileHistory(mangaId, syncManga.history, chapterIdByUrl)
             reconcileTracks(mangaId, syncManga.tracks)
         }
+    }
+
+    private suspend fun clearAbsentLocalManga(manga: Manga) {
+        if (manga.favorite) {
+            database.mangaQueries.update(
+                userFavoriteAtSet = true,
+                userFavoriteAt = null,
+                userNotes = null,
+                userReaderFlags = null,
+                userChapterFlags = null,
+                stateChapterLastUpdate = null,
+                stateChapterNextUpdate = null,
+                stateChapterFetchInterval = null,
+                stateCoverLastModified = null,
+                id = manga.id,
+            )
+        }
+        database.manga_categoryQueries.deleteMangaCategoryByMangaId(manga.id)
+        reconcileExcludedScanlators(manga.id, emptyList())
+        for (chapter in chapterRepository.getChapterByMangaId(manga.id)) {
+            if (chapter.read || chapter.bookmark || chapter.lastPageRead != 0) {
+                database.chapterQueries.update(
+                    userRead = false,
+                    userBookmark = false,
+                    userLastPageRead = 0,
+                    stateDateFetch = null,
+                    id = chapter.id,
+                )
+            }
+        }
+        reconcileHistory(manga.id, emptyList(), emptyMap())
+        reconcileTracks(manga.id, emptyList())
     }
 
     private suspend fun upsertManga(syncManga: SyncManga): Long {
