@@ -223,9 +223,14 @@ data object SettingsDataScreen : SearchableSettings {
 
         val isSyncBusy = isActionBusy || syncState is SyncUiState.Syncing
 
-        fun launchSyncAction(block: suspend () -> String?) {
-            if (syncState is SyncUiState.Syncing) return
-            if (!cloudSyncActionBusy.compareAndSet(false, true)) return
+        fun launchSyncAction(
+            onRejected: (() -> Unit)? = null,
+            block: suspend () -> String?,
+        ) {
+            if (syncCoordinator.state.value is SyncUiState.Syncing || !cloudSyncActionBusy.compareAndSet(false, true)) {
+                onRejected?.invoke()
+                return
+            }
             // Launch on app scope so leaving Settings never cancels sync, restore, or disconnect mid-flight.
             appScope.launch {
                 try {
@@ -287,10 +292,12 @@ data object SettingsDataScreen : SearchableSettings {
         if (showVersionHistoryDialog) {
             CloudVersionHistoryDialog(
                 listVersions = { syncCoordinator.listCloudVersions() },
-                isRestoring = isActionBusy,
+                isRestoring = isSyncBusy,
                 onDismiss = { showVersionHistoryDialog = false },
                 onRestoreVersion = { versionId, onFinished ->
-                    launchSyncAction {
+                    launchSyncAction(
+                        onRejected = { onFinished(false) },
+                    ) {
                         try {
                             syncCoordinator.restoreCloudVersion(versionId).fold(
                                 onSuccess = {

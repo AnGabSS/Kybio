@@ -201,6 +201,9 @@ class ReaderViewModel(
      */
     private var chapterReadStartTime: Instant? = null
 
+    @Volatile
+    private var isFinishing = false
+
     // Serializes the progress writes, which outlive the reader, so they are applied in order
     private val progressWrites = Mutex()
 
@@ -341,12 +344,15 @@ class ReaderViewModel(
      * trigger deletion of the downloaded chapters.
      */
     fun onActivityFinish() {
+        isFinishing = true
         deletePendingChapters()
         if (incognitoMode) return
         appScope.launch(Dispatchers.Main.immediate) {
             updateHistory()
             progressWrites.withLock { }
-            val _ = syncCoordinator.syncNow(SyncTrigger.READER_EXIT)
+            withContext(Dispatchers.IO) {
+                val _ = syncCoordinator.syncNow(SyncTrigger.READER_EXIT)
+            }
         }
     }
 
@@ -747,6 +753,7 @@ class ReaderViewModel(
      * Saves the chapter last read history on the app scope, so it's written even when the reader is closing.
      */
     fun saveHistory() {
+        if (isFinishing) return
         // Immediate so the read time is taken when the reader pauses
         appScope.launch(Dispatchers.Main.immediate) { updateHistory() }
     }

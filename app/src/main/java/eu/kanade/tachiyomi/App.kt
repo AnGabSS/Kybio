@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.webkit.WebView
 import androidx.core.content.ContextCompat
@@ -304,18 +305,32 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     }
 
     private fun registerCloudSyncObservers() {
+        val initiallyValidated = try {
+            connectivityManager.getNetworkCapabilities(connectivityManager.activeNetwork)
+                ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        } catch (_: Exception) {
+            false
+        }
         val syncLifecycleObserver = AndroidSyncLifecycleObserver(
             syncCoordinator = syncCoordinator,
             syncPreferences = syncPreferences,
             scope = scope,
+            initiallyValidated = initiallyValidated,
         )
         ProcessLifecycleOwner.get().lifecycle.addObserver(syncLifecycleObserver)
 
         try {
             connectivityManager.registerDefaultNetworkCallback(
                 object : ConnectivityManager.NetworkCallback() {
-                    override fun onAvailable(network: Network) {
-                        syncLifecycleObserver.onNetworkAvailable()
+                    override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                        val isValidated = networkCapabilities.hasCapability(
+                            NetworkCapabilities.NET_CAPABILITY_VALIDATED,
+                        )
+                        syncLifecycleObserver.onNetworkCapabilitiesChanged(isValidated)
+                    }
+
+                    override fun onLost(network: Network) {
+                        syncLifecycleObserver.onNetworkLost()
                     }
                 },
             )

@@ -160,6 +160,102 @@ class AndroidSyncLifecycleObserverTest {
         }
 
     @Test
+    fun `initial online state stays quiet on initial validated capability callback`() = runTest {
+        val prefs = createSyncPreferences()
+        prefs.enabled().set(true)
+        prefs.hasPendingLocalChanges().set(true)
+        val coordinator = mockk<SyncCoordinator>()
+        coEvery { coordinator.syncNow(any()) } returns Result.success(Unit)
+
+        val observer = AndroidSyncLifecycleObserver(
+            syncCoordinator = coordinator,
+            syncPreferences = prefs,
+            scope = this,
+            initiallyValidated = true,
+        )
+
+        observer.onNetworkCapabilitiesChanged(isValidated = true)
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) {
+            val _ = coordinator.syncNow(any())
+        }
+    }
+
+    @Test
+    fun `offline to validated triggers once and repeated validated updates stay quiet`() = runTest {
+        val prefs = createSyncPreferences()
+        prefs.enabled().set(true)
+        prefs.hasPendingLocalChanges().set(true)
+        val coordinator = mockk<SyncCoordinator>()
+        coEvery { coordinator.syncNow(any()) } returns Result.success(Unit)
+
+        val observer = AndroidSyncLifecycleObserver(
+            syncCoordinator = coordinator,
+            syncPreferences = prefs,
+            scope = this,
+            initiallyValidated = false,
+        )
+
+        // Interface comes up without validation (e.g. captive portal) -> must not trigger.
+        observer.onNetworkCapabilitiesChanged(isValidated = false)
+        advanceUntilIdle()
+        coVerify(exactly = 0) {
+            val _ = coordinator.syncNow(any())
+        }
+
+        // Transition false -> true triggers NETWORK_RECONNECT once.
+        observer.onNetworkCapabilitiesChanged(isValidated = true)
+        advanceUntilIdle()
+        coVerify(exactly = 1) {
+            val _ = coordinator.syncNow(SyncTrigger.NETWORK_RECONNECT)
+        }
+
+        // Repeated validated capability updates must not re-trigger.
+        observer.onNetworkCapabilitiesChanged(isValidated = true)
+        observer.onNetworkCapabilitiesChanged(isValidated = true)
+        advanceUntilIdle()
+        coVerify(exactly = 1) {
+            val _ = coordinator.syncNow(SyncTrigger.NETWORK_RECONNECT)
+        }
+    }
+
+    @Test
+    fun `validated to lost to validated triggers NETWORK_RECONNECT again`() = runTest {
+        val prefs = createSyncPreferences()
+        prefs.enabled().set(true)
+        prefs.hasPendingLocalChanges().set(true)
+        val coordinator = mockk<SyncCoordinator>()
+        coEvery { coordinator.syncNow(any()) } returns Result.success(Unit)
+
+        val observer = AndroidSyncLifecycleObserver(
+            syncCoordinator = coordinator,
+            syncPreferences = prefs,
+            scope = this,
+            initiallyValidated = true,
+        )
+
+        observer.onNetworkCapabilitiesChanged(isValidated = true)
+        advanceUntilIdle()
+        coVerify(exactly = 0) {
+            val _ = coordinator.syncNow(any())
+        }
+
+        observer.onNetworkLost()
+        observer.onNetworkCapabilitiesChanged(isValidated = false)
+        advanceUntilIdle()
+        coVerify(exactly = 0) {
+            val _ = coordinator.syncNow(any())
+        }
+
+        observer.onNetworkCapabilitiesChanged(isValidated = true)
+        advanceUntilIdle()
+        coVerify(exactly = 1) {
+            val _ = coordinator.syncNow(SyncTrigger.NETWORK_RECONNECT)
+        }
+    }
+
+    @Test
     fun `badge visibility helper hides Disconnected and Idle and surfaces Syncing, Error, and NeedsFirstSyncChoice`() {
         syncBadgeModeFor(SyncUiState.Disconnected) shouldBe AndroidSyncBadgeMode.HIDDEN
         syncBadgeModeFor(
