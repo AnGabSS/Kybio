@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import dev.zacsweers.metro.HasMemberInjections
 import dev.zacsweers.metro.Inject
@@ -21,7 +22,9 @@ import logcat.LogPriority
 import mihon.app.di.appGraph
 import mihon.core.metro.AppCoroutineScope
 import mihon.core.sync.SyncCoordinator
+import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.system.logcat
+import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.screens.LoadingScreen
 import java.util.concurrent.atomic.AtomicReference
 
@@ -71,19 +74,23 @@ class GoogleSyncOAuthCallbackActivity : BaseActivity() {
             result.fold(
                 onSuccess = { tokens ->
                     syncCoordinator.onConnected(tokens.accountEmail)
-                    val accountSuffix = tokens.accountEmail
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { " ($it)" }
-                        .orEmpty()
+                    val email = tokens.accountEmail?.takeIf { it.isNotBlank() }
+                    val message = if (email != null) {
+                        appContext.stringResource(MR.strings.sync_connected_account, email)
+                    } else {
+                        appContext.stringResource(MR.strings.sync_connected)
+                    }
                     withContext(Dispatchers.Main) {
-                        appContext.toast("Connected to Google Drive$accountSuffix", Toast.LENGTH_LONG)
+                        appContext.toast(message, Toast.LENGTH_LONG)
                     }
                 },
                 onFailure = { error ->
                     logcat(LogPriority.WARN, error) { "Google Drive OAuth callback failed" }
-                    val detail = error.message?.takeIf { it.isNotBlank() } ?: "Authentication failed"
+                    val detail = error.message?.takeIf { it.isNotBlank() }
+                        ?: appContext.stringResource(MR.strings.sync_auth_failed_generic)
+                    val message = appContext.stringResource(MR.strings.sync_sign_in_failed, detail)
                     withContext(Dispatchers.Main) {
-                        appContext.toast("Google Drive sign-in failed: $detail", Toast.LENGTH_LONG)
+                        appContext.toast(message, Toast.LENGTH_LONG)
                     }
                 },
             )
@@ -96,12 +103,15 @@ class GoogleSyncOAuthCallbackActivity : BaseActivity() {
     }
 
     private fun returnToSettings() {
+        val shouldRelaunchMain = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
         finish()
 
-        val intent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        if (shouldRelaunchMain) {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            startActivity(intent)
         }
-        startActivity(intent)
     }
 
     companion object {

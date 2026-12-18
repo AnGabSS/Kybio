@@ -16,6 +16,7 @@ import java.net.InetSocketAddress
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.util.concurrent.TimeoutException
 
 class DesktopGoogleAuthProvider(
@@ -26,22 +27,27 @@ class DesktopGoogleAuthProvider(
         }
         Desktop.getDesktop().browse(uri)
     },
+    private val createHttpServer: () -> HttpServer = {
+        HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    },
 ) {
 
     suspend fun signIn(timeoutMs: Long = 180_000L): Result<OAuthTokens> {
         require(timeoutMs > 0L) { "timeoutMs must be positive" }
 
         val callbackResult = CompletableDeferred<CallbackResult>()
-        val server = withContext(Dispatchers.IO) {
-            HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        }
+        var server: HttpServer? = null
 
         return try {
-            val port = server.address.port
+            val boundServer = withContext(Dispatchers.IO) {
+                createHttpServer()
+            }
+            server = boundServer
+            val port = boundServer.address.port
             val redirectUri = "http://127.0.0.1:$port/callback"
             val session = oauthClient.createAuthSession(redirectUri = redirectUri)
 
-            server.createContext("/callback") { exchange ->
+            boundServer.createContext("/callback") { exchange ->
                 handleCallback(
                     exchange = exchange,
                     expectedState = session.state,
@@ -50,7 +56,7 @@ class DesktopGoogleAuthProvider(
             }
 
             withContext(Dispatchers.IO) {
-                server.start()
+                boundServer.start()
                 openBrowser(URI(session.authorizeUrl))
             }
 
@@ -76,8 +82,11 @@ class DesktopGoogleAuthProvider(
         } catch (e: Throwable) {
             Result.failure(e)
         } finally {
-            withContext(NonCancellable + Dispatchers.IO) {
-                server.stop(0)
+            val activeServer = server
+            if (activeServer != null) {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    activeServer.stop(0)
+                }
             }
         }
     }
@@ -88,6 +97,7 @@ class DesktopGoogleAuthProvider(
         callbackResult: CompletableDeferred<CallbackResult>,
     ) {
         var resultToComplete: CallbackResult? = null
+        var stateAuthenticated = false
         try {
             if (!exchange.requestMethod.equals("GET", ignoreCase = true)) {
                 sendHtmlResponse(
@@ -100,7 +110,34 @@ class DesktopGoogleAuthProvider(
                 return
             }
 
-            val params = parseQueryParams(exchange.requestURI.rawQuery)
+            val params = try {
+                parseQueryParams(exchange.requestURI.rawQuery)
+            } catch (_: IllegalArgumentException) {
+                sendHtmlResponse(
+                    exchange = exchange,
+                    statusCode = 400,
+                    title = "Kybio — Solicitação inválida",
+                    heading = "Parâmetros inválidos",
+                    message = "A resposta de autenticação contém parâmetros inválidos. " +
+                        "Você pode fechar esta aba e tentar novamente no Kybio.",
+                )
+                return
+            }
+
+            val state = params["state"]
+            if (state == null || !constantTimeEquals(state, expectedState)) {
+                sendHtmlResponse(
+                    exchange = exchange,
+                    statusCode = 400,
+                    title = "Kybio — Erro de segurança",
+                    heading = "Validação de segurança falhou",
+                    message = "A resposta de autenticação não corresponde à sessão iniciada no Kybio. " +
+                        "Você pode fechar esta aba e tentar novamente.",
+                )
+                return
+            }
+            stateAuthenticated = true
+
             val error = params["error"]?.takeIf { it.isNotBlank() }
             if (error != null) {
                 val userMessage = if (error == "access_denied") {
@@ -116,20 +153,6 @@ class DesktopGoogleAuthProvider(
                     message = "$userMessage Você pode fechar esta aba e tentar novamente no Kybio.",
                 )
                 resultToComplete = CallbackResult.Error("Google OAuth error: $error")
-                return
-            }
-
-            val state = params["state"]
-            if (state != expectedState) {
-                sendHtmlResponse(
-                    exchange = exchange,
-                    statusCode = 400,
-                    title = "Kybio — Erro de segurança",
-                    heading = "Validação de segurança falhou",
-                    message = "A resposta de autenticação não corresponde à sessão iniciada no Kybio. " +
-                        "Você pode fechar esta aba e tentar novamente.",
-                )
-                resultToComplete = CallbackResult.Error("OAuth state mismatch")
                 return
             }
 
@@ -157,7 +180,9 @@ class DesktopGoogleAuthProvider(
             )
             resultToComplete = CallbackResult.Code(code)
         } catch (e: Throwable) {
-            resultToComplete = CallbackResult.Error(e.message ?: "Failed to process OAuth callback")
+            if (stateAuthenticated) {
+                resultToComplete = CallbackResult.Error(e.message ?: "Failed to process OAuth callback")
+            }
         } finally {
             exchange.close()
             resultToComplete?.let { callbackResult.complete(it) }
@@ -229,6 +254,13 @@ class DesktopGoogleAuthProvider(
                 val value = if (parts.size > 1) URLDecoder.decode(parts[1], StandardCharsets.UTF_8) else ""
                 key to value
             }
+    }
+
+    private fun constantTimeEquals(first: String, second: String): Boolean {
+        return MessageDigest.isEqual(
+            first.toByteArray(StandardCharsets.UTF_8),
+            second.toByteArray(StandardCharsets.UTF_8),
+        )
     }
 
     private sealed interface CallbackResult {

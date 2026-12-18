@@ -43,11 +43,6 @@ object AndroidGoogleAuthCallbackParser {
         error: String?,
         expectedState: String?,
     ): CallbackResult {
-        val oauthError = error?.trim()?.takeIf { it.isNotEmpty() }
-        if (oauthError != null) {
-            return CallbackResult.Error("Google OAuth error: $oauthError")
-        }
-
         val expected = expectedState?.trim()?.takeIf { it.isNotEmpty() }
             ?: return CallbackResult.Error("No active Google sign-in session")
 
@@ -56,10 +51,21 @@ object AndroidGoogleAuthCallbackParser {
             return CallbackResult.Error("Invalid OAuth state")
         }
 
+        val oauthError = error?.trim()?.takeIf { it.isNotEmpty() }
+        if (oauthError != null) {
+            return CallbackResult.Error("Google OAuth error: $oauthError")
+        }
+
         val authCode = code?.trim()?.takeIf { it.isNotEmpty() }
             ?: return CallbackResult.Error("Missing authorization code")
 
         return CallbackResult.Code(authCode)
+    }
+
+    internal fun matchesState(receivedState: String?, expectedState: String?): Boolean {
+        val expected = expectedState?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val received = receivedState?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        return constantTimeEquals(received, expected)
     }
 
     fun redirectSchemeForClientId(clientId: String): String {
@@ -213,7 +219,8 @@ class AndroidGoogleAuthProvider(
             if (session != null && isExpired(session)) {
                 clearPendingSession(session)
                 val oauthError = error?.trim()?.takeIf { it.isNotEmpty() }
-                val message = if (oauthError != null) {
+                val stateMatches = AndroidGoogleAuthCallbackParser.matchesState(state, session.state)
+                val message = if (stateMatches && oauthError != null) {
                     "Google OAuth error: $oauthError"
                 } else {
                     "Google sign-in session expired"
@@ -230,7 +237,7 @@ class AndroidGoogleAuthProvider(
 
             when (parsed) {
                 is AndroidGoogleAuthCallbackParser.CallbackResult.Error -> {
-                    if (!error.isNullOrBlank() || (session != null && state == session.state)) {
+                    if (session != null && AndroidGoogleAuthCallbackParser.matchesState(state, session.state)) {
                         clearPendingSession(session)
                     }
                     return Result.failure(IllegalStateException(parsed.reason))

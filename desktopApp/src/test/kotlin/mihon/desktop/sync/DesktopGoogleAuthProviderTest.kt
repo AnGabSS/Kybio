@@ -126,7 +126,55 @@ class DesktopGoogleAuthProviderTest {
         }
 
     @Test
-    fun `signIn rejects mismatched state without exchanging token and closes server`() = runBlocking<Unit> {
+    fun `signIn ignores unauthenticated state mismatch, error DoS, and malformed query until genuine callback`() =
+        runBlocking<Unit> {
+            val tokenStore = InMemorySyncTokenStore()
+            val oauthClient = createOAuthClient(tokenStore = tokenStore) { request ->
+                when (request.url.encodedPath) {
+                    "/token" -> jsonResponse(
+                        request,
+                        200,
+                        """{"access_token":"access-ok","refresh_token":"refresh-ok","expires_in":3600}""",
+                    )
+                    "/oauth2/v2/userinfo" -> jsonResponse(
+                        request,
+                        200,
+                        """{"email":"leitor@kybio.app"}""",
+                    )
+                    else -> error("Unexpected request: ${request.url}")
+                }
+            }
+
+            val launchedUri = CompletableDeferred<URI>()
+            val provider = DesktopGoogleAuthProvider(
+                oauthClient = oauthClient,
+                openBrowser = { uri -> launchedUri.complete(uri) },
+            )
+
+            val signInJob = async { provider.signIn(timeoutMs = 5_000L) }
+            val authorizeUrl = launchedUri.await().toString().toHttpUrl()
+            val redirectUri = authorizeUrl.queryParameter("redirect_uri")!!.toHttpUrl()
+            val state = authorizeUrl.queryParameter("state")!!
+
+            // Stray unauthenticated callbacks must return HTTP 400 and leave the loopback server alive.
+            httpGet("$redirectUri?code=spoofed&state=wrong-state").code shouldBe 400
+            httpGet("$redirectUri?error=access_denied").code shouldBe 400
+            httpGet("$redirectUri?error=access_denied&state=wrong-state").code shouldBe 400
+            httpGet("$redirectUri?code=%ZZ&state=$state").code shouldBe 400
+            isPortListening(redirectUri.port).shouldBeTrue()
+
+            // The genuine callback with matching state still completes sign-in.
+            val genuineResponse = httpGet("$redirectUri?code=auth-code-123&state=$state")
+            genuineResponse.code shouldBe 200
+
+            val result = signInJob.await()
+            result.isSuccess.shouldBeTrue()
+            tokenStore.load()?.accessToken shouldBe "access-ok"
+            isPortListening(redirectUri.port).shouldBeFalse()
+        }
+
+    @Test
+    fun `signIn returns failure without exchanging token when only mismatched state arrives`() = runBlocking<Unit> {
         val tokenExchangeCalls = AtomicInteger(0)
         val oauthClient = createOAuthClient {
             tokenExchangeCalls.incrementAndGet()
@@ -139,7 +187,7 @@ class DesktopGoogleAuthProviderTest {
             openBrowser = { uri -> launchedUri.complete(uri) },
         )
 
-        val signInJob = async { provider.signIn(timeoutMs = 5_000L) }
+        val signInJob = async { provider.signIn(timeoutMs = 300L) }
         val authorizeUrl = launchedUri.await().toString().toHttpUrl()
         val redirectUri = authorizeUrl.queryParameter("redirect_uri")!!.toHttpUrl()
 
@@ -150,6 +198,23 @@ class DesktopGoogleAuthProviderTest {
         result.isFailure.shouldBeTrue()
         tokenExchangeCalls.get() shouldBe 0
         isPortListening(redirectUri.port).shouldBeFalse()
+    }
+
+    @Test
+    fun `signIn returns Result failure when loopback HttpServer bind fails`() = runBlocking<Unit> {
+        val oauthClient = createOAuthClient {
+            error("No HTTP calls expected")
+        }
+        val provider = DesktopGoogleAuthProvider(
+            oauthClient = oauthClient,
+            openBrowser = { error("Browser must not be opened on bind failure") },
+            createHttpServer = { throw IOException("Port bind failed") },
+        )
+
+        val result = provider.signIn(timeoutMs = 1_000L)
+
+        result.isFailure.shouldBeTrue()
+        result.exceptionOrNull()?.message shouldBe "Port bind failed"
     }
 
     @Test

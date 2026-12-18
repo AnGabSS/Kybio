@@ -819,6 +819,64 @@ class ThreeWaySyncMergerTest {
         outcome.hasLocalDestructiveChanges shouldBe false
     }
 
+    @Test
+    fun `tracks with same trackerId and different remoteIds converge to a single SyncTrack`() {
+        val localTrack = SyncTrack(
+            trackerId = 1L,
+            remoteId = 100L,
+            title = "Local Match",
+            lastChapterRead = 12.0,
+        )
+        val remoteTrack = SyncTrack(
+            trackerId = 1L,
+            remoteId = 200L,
+            title = "Remote Match",
+            lastChapterRead = 18.0,
+        )
+        val local = snapshot(
+            deviceId = "local",
+            createdAtEpochMs = 2_000L,
+            mangas = listOf(
+                SyncManga(
+                    sourceId = 1L,
+                    url = "/m/1",
+                    favorite = true,
+                    tracks = listOf(localTrack),
+                ),
+            ),
+        )
+        val remote = snapshot(
+            deviceId = "remote",
+            createdAtEpochMs = 3_000L,
+            mangas = listOf(
+                SyncManga(
+                    sourceId = 1L,
+                    url = "/m/1",
+                    favorite = true,
+                    tracks = listOf(remoteTrack),
+                ),
+            ),
+        )
+
+        val firstSyncOutcome = merger.merge(null, local, remote, "local", 4_000L, "1.0.0")
+        firstSyncOutcome.merged.mangas.single().tracks shouldBe listOf(remoteTrack)
+
+        val base = snapshot(
+            deviceId = "base",
+            createdAtEpochMs = 1_000L,
+            mangas = listOf(
+                SyncManga(
+                    sourceId = 1L,
+                    url = "/m/1",
+                    favorite = true,
+                    tracks = listOf(SyncTrack(trackerId = 1L, remoteId = 50L, lastChapterRead = 5.0)),
+                ),
+            ),
+        )
+        val threeWayOutcome = merger.merge(base, local, remote, "local", 4_000L, "1.0.0")
+        threeWayOutcome.merged.mangas.single().tracks shouldBe listOf(remoteTrack)
+    }
+
     private fun snapshot(
         deviceId: String = "device",
         createdAtEpochMs: Long = 1_000L,

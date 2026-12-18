@@ -1008,4 +1008,8 @@
     <string name="sync_error_corrupted_remote">Os dados na nuvem parecem corrompidos. Restaure uma versão anterior ou force o envio deste aparelho.</string>
     <string name="sync_error_unsupported_schema">Os dados na nuvem foram criados por uma versão mais nova do Kybio. Atualize o aplicativo para sincronizar.</string>
     <string name="sync_error_unknown">Erro desconhecido ao sincronizar.</string>
+    <string name="sync_connected">Conectado ao Google Drive</string>
+    <string name="sync_connected_account">Conectado ao Google Drive (%1$s)</string>
+    <string name="sync_sign_in_failed">Falha ao conectar com o Google Drive: %1$s</string>
+    <string name="sync_auth_failed_generic">Falha na autenticação</string>
 </resources>

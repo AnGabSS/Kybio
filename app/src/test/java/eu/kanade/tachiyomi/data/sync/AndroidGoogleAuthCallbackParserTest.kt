@@ -98,6 +98,27 @@ class AndroidGoogleAuthCallbackParserTest {
     }
 
     @Test
+    fun `error callback with missing or mismatched state returns invalid state error`() {
+        val missingState = AndroidGoogleAuthCallbackParser.parse(
+            code = null,
+            state = null,
+            error = "access_denied",
+            expectedState = "expected-state-xyz",
+        )
+        missingState.shouldBeInstanceOf<AndroidGoogleAuthCallbackParser.CallbackResult.Error>()
+            .reason shouldBe "Invalid OAuth state"
+
+        val mismatchedState = AndroidGoogleAuthCallbackParser.parse(
+            code = null,
+            state = "wrong-state",
+            error = "access_denied",
+            expectedState = "expected-state-xyz",
+        )
+        mismatchedState.shouldBeInstanceOf<AndroidGoogleAuthCallbackParser.CallbackResult.Error>()
+            .reason shouldBe "Invalid OAuth state"
+    }
+
+    @Test
     fun `missing code returns CallbackResult Error`() {
         val result = AndroidGoogleAuthCallbackParser.parse(
             code = null,

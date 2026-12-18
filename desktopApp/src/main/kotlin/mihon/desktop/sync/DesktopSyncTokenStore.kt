@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import mihon.core.sync.auth.OAuthTokens
 import mihon.core.sync.auth.SyncTokenStore
@@ -36,7 +37,15 @@ class DesktopSyncTokenStore(
             if (raw.isBlank()) {
                 return@withContext null
             }
-            json.decodeFromString(OAuthTokens.serializer(), raw)
+            try {
+                json.decodeFromString(OAuthTokens.serializer(), raw)
+            } catch (_: SerializationException) {
+                deleteFiles()
+                null
+            } catch (_: IllegalArgumentException) {
+                deleteFiles()
+                null
+            }
         }
     }
 
@@ -77,10 +86,14 @@ class DesktopSyncTokenStore(
     override suspend fun clear() {
         mutex.withLock {
             withContext(Dispatchers.IO) {
-                val _ = Files.deleteIfExists(tokenFile.toPath())
-                val _ = Files.deleteIfExists(tempFile().toPath())
+                deleteFiles()
             }
         }
+    }
+
+    private fun deleteFiles() {
+        val _ = Files.deleteIfExists(tokenFile.toPath())
+        val _ = Files.deleteIfExists(tempFile().toPath())
     }
 
     private fun restrictPermissions(path: Path) {

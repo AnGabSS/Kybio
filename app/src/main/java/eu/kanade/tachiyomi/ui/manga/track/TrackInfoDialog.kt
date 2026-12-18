@@ -90,6 +90,7 @@ import mihon.core.navigation.LocalNavigator
 import mihon.core.navigation.Navigator
 import mihon.core.navigation.NavigatorDisplay
 import mihon.core.navigation.rememberNavigator
+import mihon.core.sync.SyncCoordinator
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.roundedfilled.Delete
 import tachiyomi.core.common.i18n.stringResource
@@ -237,6 +238,7 @@ class TrackInfoDialogHomeViewModel(
     private val trackerManager: TrackerManager,
     private val sourceManager: SourceManager,
     private val refreshTracks: RefreshTracks,
+    private val syncCoordinator: SyncCoordinator,
 ) : ViewModel() {
 
     val state: StateFlow<TrackInfoDialogHomeViewModel.State>
@@ -270,6 +272,7 @@ class TrackInfoDialogHomeViewModel(
             try {
                 val matchResult = enhancedTracker.match(manga) ?: throw Exception()
                 item.tracker.register(matchResult, mangaId)
+                syncCoordinator.markLocalDirty()
             } catch (_: Exception) {
                 withContext(Dispatchers.Main) {
                     context.toast(MR.strings.error_no_match)
@@ -300,6 +303,7 @@ class TrackInfoDialogHomeViewModel(
     fun togglePrivate(item: TrackItem) {
         appScope.launch {
             item.tracker.setRemotePrivate(item.track!!.toDbTrack(), !item.track.private)
+            syncCoordinator.markLocalDirty()
         }
     }
 
@@ -351,6 +355,7 @@ class TrackStatusSelectorViewModel(
     @Assisted private val trackerId: Long,
     @AppCoroutineScope private val appScope: CoroutineScope,
     trackerManager: TrackerManager,
+    private val syncCoordinator: SyncCoordinator,
 ) : ViewModel() {
 
     val state: StateFlow<TrackStatusSelectorViewModel.State>
@@ -376,6 +381,7 @@ class TrackStatusSelectorViewModel(
     fun setStatus() {
         appScope.launch {
             tracker.setRemoteStatus(track.toDbTrack(), state.value.selection)
+            syncCoordinator.markLocalDirty()
         }
     }
 
@@ -418,6 +424,7 @@ class TrackChapterSelectorViewModel(
     @Assisted private val trackerId: Long,
     @AppCoroutineScope private val appScope: CoroutineScope,
     trackerManager: TrackerManager,
+    private val syncCoordinator: SyncCoordinator,
 ) : ViewModel() {
 
     val state: StateFlow<TrackChapterSelectorViewModel.State>
@@ -448,6 +455,7 @@ class TrackChapterSelectorViewModel(
     fun setChapter() {
         appScope.launch {
             tracker.setRemoteLastChapterRead(track.toDbTrack(), state.value.selection)
+            syncCoordinator.markLocalDirty()
         }
     }
 
@@ -490,6 +498,7 @@ class TrackScoreSelectorViewModel(
     @Assisted private val trackerId: Long,
     @AppCoroutineScope private val appScope: CoroutineScope,
     trackerManager: TrackerManager,
+    private val syncCoordinator: SyncCoordinator,
 ) : ViewModel() {
 
     val state: StateFlow<TrackScoreSelectorViewModel.State>
@@ -519,6 +528,7 @@ class TrackScoreSelectorViewModel(
     fun setScore() {
         appScope.launch {
             tracker.setRemoteScore(track.toDbTrack(), state.value.selection)
+            syncCoordinator.markLocalDirty()
         }
     }
 
@@ -623,6 +633,7 @@ class TrackDateSelectorViewModel(
     @Assisted private val start: Boolean,
     @AppCoroutineScope private val appScope: CoroutineScope,
     trackerManager: TrackerManager,
+    private val syncCoordinator: SyncCoordinator,
 ) : ViewModel() {
 
     @AssistedFactory
@@ -651,6 +662,7 @@ class TrackDateSelectorViewModel(
             } else {
                 tracker.setRemoteFinishDate(track.toDbTrack(), localMillis)
             }
+            syncCoordinator.markLocalDirty()
         }
     }
 
@@ -732,6 +744,7 @@ class TrackDateRemoverViewModel(
     @Assisted private val start: Boolean,
     @AppCoroutineScope private val appScope: CoroutineScope,
     trackerManager: TrackerManager,
+    private val syncCoordinator: SyncCoordinator,
 ) : ViewModel() {
 
     @AssistedFactory
@@ -752,6 +765,7 @@ class TrackDateRemoverViewModel(
             } else {
                 tracker.setRemoteFinishDate(track.toDbTrack(), 0)
             }
+            syncCoordinator.markLocalDirty()
         }
     }
 }
@@ -809,6 +823,7 @@ class TrackerSearchViewModel(
     @Assisted private val trackerId: Long,
     @AppCoroutineScope private val appScope: CoroutineScope,
     trackerManager: TrackerManager,
+    private val syncCoordinator: SyncCoordinator,
 ) : ViewModel() {
 
     val state: StateFlow<TrackerSearchViewModel.State>
@@ -864,7 +879,10 @@ class TrackerSearchViewModel(
     }
 
     fun registerTracking(item: TrackSearch) {
-        appScope.launch { tracker.register(item, mangaId) }
+        appScope.launch {
+            tracker.register(item, mangaId)
+            syncCoordinator.markLocalDirty()
+        }
     }
 
     fun updateSelection(selected: TrackSearch) {
@@ -965,6 +983,7 @@ class TrackerRemoveViewModel(
     @AppCoroutineScope private val appScope: CoroutineScope,
     private val deleteTrack: DeleteTrack,
     trackerManager: TrackerManager,
+    private val syncCoordinator: SyncCoordinator,
 ) : ViewModel() {
 
     @AssistedFactory
@@ -991,7 +1010,10 @@ class TrackerRemoveViewModel(
     }
 
     fun unregisterTracking(serviceId: Long) {
-        appScope.launch { deleteTrack.await(mangaId, serviceId) }
+        appScope.launch {
+            deleteTrack.await(mangaId, serviceId)
+            syncCoordinator.markLocalDirty()
+        }
     }
 }
 

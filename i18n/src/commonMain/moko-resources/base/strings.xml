@@ -1194,4 +1194,8 @@
     <string name="sync_error_corrupted_remote">The cloud data appears corrupted. Restore a previous version or force push from this device.</string>
     <string name="sync_error_unsupported_schema">The cloud data was created by a newer version of Kybio. Update the app to sync.</string>
     <string name="sync_error_unknown">Unknown sync error.</string>
+    <string name="sync_connected">Connected to Google Drive</string>
+    <string name="sync_connected_account">Connected to Google Drive (%1$s)</string>
+    <string name="sync_sign_in_failed">Google Drive sign-in failed: %1$s</string>
+    <string name="sync_auth_failed_generic">Authentication failed</string>
 </resources>

@@ -33,6 +33,7 @@ import mihon.core.sync.codec.SyncSnapshotCodec
 import mihon.core.sync.merge.ThreeWaySyncMerger
 import mihon.core.sync.storage.GoogleDriveSyncStorage
 import mihon.core.sync.storage.SyncStorage
+import mihon.domain.sync.model.isEmpty
 import mihon.domain.sync.repository.SyncRepository
 import mihon.domain.sync.service.SyncPreferences
 import mihon.telemetry.TelemetryConfig
@@ -100,7 +101,8 @@ object AppBindings {
     @SingleIn(AppScope::class)
     @IsCloudSyncConfigured
     fun providesIsCloudSyncConfigured(): Boolean =
-        BuildConfig.GOOGLE_SYNC_ANDROID_CLIENT_ID.isNotBlank()
+        AndroidGoogleAuthCallbackParser.redirectSchemeForClientId(BuildConfig.GOOGLE_SYNC_ANDROID_CLIENT_ID) !=
+            AndroidGoogleAuthCallbackParser.FALLBACK_REDIRECT_SCHEME
 
     @Provides
     @SingleIn(AppScope::class)
@@ -164,10 +166,18 @@ object AppBindings {
     fun providesSafetyBackupHook(
         context: Context,
         backupCreatorFactory: BackupCreator.Factory,
+        syncRepository: SyncRepository,
     ): SafetyBackupHook = BackupCreatorSafetyHook(
         backupCreatorProvider = { backupCreatorFactory.create(isAutoBackup = false) },
         backupDir = File(context.noBackupFilesDir, "sync_safety_backups"),
         applicationId = BuildConfig.APPLICATION_ID,
+        shouldCreateBackup = {
+            !syncRepository.exportSnapshot(
+                deviceId = "",
+                createdAtEpochMs = 0L,
+                appVersion = "",
+            ).isEmpty()
+        },
     )
 
     @Provides

@@ -219,4 +219,24 @@ class CloudSyncBadgeVisibilityTest {
         flushCount.get() shouldBe 1
         events shouldContainExactly listOf("before", "flush", "close", "exit")
     }
+
+    @Test
+    fun `formatSyncFailure uses localized syncErrorMessage for SyncUiState Error and falls back cleanly`() {
+        val errorState = SyncUiState.Error(
+            error = SyncError.NETWORK_UNAVAILABLE,
+            message = "Unable to resolve host",
+            hasPendingChanges = true,
+        )
+        formatSyncFailure(
+            syncState = errorState,
+            error = RuntimeException("raw"),
+            fallbackPrefix = "Falha ao sincronizar",
+        ) shouldBe syncErrorMessage(SyncError.NETWORK_UNAVAILABLE, "Unable to resolve host")
+
+        formatSyncFailure(
+            syncState = SyncUiState.Disconnected,
+            error = IllegalStateException("   "),
+            fallbackPrefix = "Falha ao sincronizar",
+        ) shouldBe "Falha ao sincronizar: IllegalStateException"
+    }
 }

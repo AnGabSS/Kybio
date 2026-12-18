@@ -919,6 +919,7 @@ class MangaViewModel(
         }
         appScope.launch {
             setMangaChapterFlags.awaitSetUnreadFilter(manga, flag)
+            syncCoordinator.markLocalDirty()
         }
     }
 
@@ -937,6 +938,7 @@ class MangaViewModel(
 
         appScope.launch {
             setMangaChapterFlags.awaitSetDownloadedFilter(manga, flag)
+            syncCoordinator.markLocalDirty()
         }
     }
 
@@ -955,6 +957,7 @@ class MangaViewModel(
 
         appScope.launch {
             setMangaChapterFlags.awaitSetBookmarkFilter(manga, flag)
+            syncCoordinator.markLocalDirty()
         }
     }
 
@@ -967,6 +970,7 @@ class MangaViewModel(
 
         appScope.launch {
             setMangaChapterFlags.awaitSetDisplayMode(manga, mode)
+            syncCoordinator.markLocalDirty()
         }
     }
 
@@ -979,6 +983,7 @@ class MangaViewModel(
 
         appScope.launch {
             setMangaChapterFlags.awaitSetSortingModeOrFlipOrder(manga, sort)
+            syncCoordinator.markLocalDirty()
         }
     }
 
@@ -989,6 +994,7 @@ class MangaViewModel(
                 libraryPreferences.setChapterSettingsDefault(manga)
                 if (applyToExisting) {
                     setMangaDefaultChapterFlags.awaitAll()
+                    syncCoordinator.markLocalDirty()
                 }
             }.join()
             snackbarHostState.showSnackbar(message = context.stringResource(MR.strings.chapter_settings_updated))
@@ -999,6 +1005,7 @@ class MangaViewModel(
         val manga = successState?.manga ?: return
         viewModelScope.launch {
             setMangaDefaultChapterFlags.await(manga)
+            syncCoordinator.markLocalDirty()
         }
     }
 
@@ -1109,6 +1116,7 @@ class MangaViewModel(
     fun setExcludedScanlators(excludedScanlators: Set<String>) {
         viewModelScope.launch {
             setExcludedScanlators.await(mangaId, excludedScanlators)
+            syncCoordinator.markLocalDirty()
         }
     }
 

@@ -63,6 +63,7 @@ import mihon.desktop.ui.manga.MangaDetailScreen
 import mihon.desktop.ui.reader.ReaderScreen
 import mihon.desktop.ui.settings.FirstSyncChoiceDialog
 import mihon.desktop.ui.settings.SettingsScreen
+import mihon.desktop.ui.settings.formatSyncFailure
 import mihon.desktop.ui.theme.DESKTOP_DARK_THEME_KEY
 import mihon.desktop.ui.theme.KybioTheme
 import mihon.desktop.ui.updates.UpdatesScreen
@@ -382,7 +383,11 @@ fun KybioDesktopApp(
                                 val message = result.fold(
                                     onSuccess = { "Sincronização inicial concluída" },
                                     onFailure = { error ->
-                                        "Falha ao sincronizar: ${error.message ?: error::class.simpleName}"
+                                        formatSyncFailure(
+                                            syncState = container.syncCoordinator.state.value,
+                                            error = error,
+                                            fallbackPrefix = "Falha ao sincronizar",
+                                        )
                                     },
                                 )
                                 withContext(Dispatchers.Main) {

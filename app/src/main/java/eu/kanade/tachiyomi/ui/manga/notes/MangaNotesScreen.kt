@@ -25,6 +25,7 @@ import mihon.core.metro.AppCoroutineScope
 import mihon.core.navigation.LocalNavigator
 import mihon.core.navigation.MangaNotesRoute
 import mihon.core.navigation.MangaRoute
+import mihon.core.sync.SyncCoordinator
 import tachiyomi.domain.manga.interactor.GetManga
 import tachiyomi.domain.manga.interactor.UpdateMangaNotes
 import tachiyomi.domain.manga.model.Manga
@@ -64,6 +65,7 @@ class MangaNotesViewModel(
     @AppCoroutineScope private val appScope: CoroutineScope,
     private val getManga: GetManga,
     private val updateMangaNotes: UpdateMangaNotes,
+    private val syncCoordinator: SyncCoordinator,
 ) : ViewModel() {
 
     val state: StateFlow<State?>
@@ -99,6 +101,7 @@ class MangaNotesViewModel(
         // On Main so the debounced saves and the one on leaving are written in order
         appScope.launch(Dispatchers.Main.immediate) {
             updateMangaNotes(mangaId, content)
+            syncCoordinator.markLocalDirty()
         }
     }
 

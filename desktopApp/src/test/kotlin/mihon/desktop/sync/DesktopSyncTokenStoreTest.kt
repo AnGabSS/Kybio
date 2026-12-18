@@ -31,6 +31,21 @@ class DesktopSyncTokenStoreTest {
     }
 
     @Test
+    fun `load deletes corrupted tokens json and returns null`(@TempDir tempDir: File) = runTest {
+        val tokenFile = File(tempDir, "sync/tokens.json")
+        tokenFile.parentFile.mkdirs()
+        val store = DesktopSyncTokenStore(tokenFile = tokenFile, json = json)
+
+        tokenFile.writeText("{not valid json", Charsets.UTF_8)
+        store.load().shouldBeNull()
+        tokenFile.exists().shouldBeFalse()
+
+        tokenFile.writeText("{}", Charsets.UTF_8)
+        store.load().shouldBeNull()
+        tokenFile.exists().shouldBeFalse()
+    }
+
+    @Test
     fun `save, load, and clear round-trip tokens and clean up temp files`(@TempDir tempDir: File) = runTest {
         val tokenFile = File(tempDir, "sync/tokens.json")
         val store = DesktopSyncTokenStore(tokenFile = tokenFile, json = json)

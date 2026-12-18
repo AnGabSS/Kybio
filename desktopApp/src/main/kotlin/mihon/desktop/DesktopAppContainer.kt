@@ -46,6 +46,7 @@ import mihon.desktop.sync.DesktopGoogleAuthProvider
 import mihon.desktop.sync.DesktopSyncOAuthConfig
 import mihon.desktop.sync.DesktopSyncTokenStore
 import mihon.domain.extension.interactor.GetExtensionStores
+import mihon.domain.sync.model.isEmpty
 import mihon.domain.sync.service.SyncPreferences
 import mihon.extension.compat.jvm.DexToJarConverter
 import mihon.extension.compat.jvm.JvmExtensionLoader
@@ -362,6 +363,13 @@ class DesktopAppContainer(
                 backupCreatorProvider = { backupCreator },
                 backupDir = paths.syncSafetyBackupsDir,
                 applicationId = backupAppInfo.applicationId,
+                shouldCreateBackup = {
+                    !syncRepository.exportSnapshot(
+                        deviceId = "",
+                        createdAtEpochMs = 0L,
+                        appVersion = "",
+                    ).isEmpty()
+                },
             ),
             appVersion = System.getProperty("jpackage.app-version")
                 ?.takeIf { it.isNotBlank() }

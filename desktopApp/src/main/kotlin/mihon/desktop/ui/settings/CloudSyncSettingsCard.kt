@@ -156,23 +156,25 @@ fun CloudSyncSettingsCard(
                 val message = signInResult.fold(
                     onSuccess = { tokens ->
                         container.syncCoordinator.onConnected(tokens.accountEmail)
-                        when (container.syncCoordinator.state.value) {
+                        when (val afterConnect = container.syncCoordinator.state.value) {
                             is SyncUiState.Idle -> "Google Drive conectado e sincronizado"
                             is SyncUiState.NeedsFirstSyncChoice ->
                                 "Conta conectada. Escolha como combinar seus dados."
-                            is SyncUiState.Error -> "Conta conectada, mas houve um erro ao sincronizar."
+                            is SyncUiState.Error -> syncErrorMessage(afterConnect.error, afterConnect.message)
                             else -> "Conta Google conectada"
                         }
                     },
                     onFailure = { error ->
-                        "Falha ao conectar: ${error.message ?: error::class.simpleName}"
+                        val detail = error.message?.takeIf { it.isNotBlank() } ?: error::class.simpleName.orEmpty()
+                        "Falha ao conectar: $detail"
                     },
                 )
                 showMessageOnMain(message)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                showMessageOnMain("Falha ao conectar: ${e.message ?: e::class.simpleName}")
+                val detail = e.message?.takeIf { it.isNotBlank() } ?: e::class.simpleName.orEmpty()
+                showMessageOnMain("Falha ao conectar: $detail")
             } finally {
                 opState.isConnecting.value = false
             }
@@ -193,7 +195,13 @@ fun CloudSyncSettingsCard(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                showMessageOnMain("Erro na operação de sincronização: ${e.message ?: e::class.simpleName}")
+                showMessageOnMain(
+                    formatSyncFailure(
+                        syncState = container.syncCoordinator.state.value,
+                        error = e,
+                        fallbackPrefix = "Erro na operação de sincronização",
+                    ),
+                )
             } finally {
                 opState.isActionBusy.value = false
             }
@@ -365,7 +373,7 @@ fun CloudSyncSettingsCard(
                                     }
                                     if (state.error == SyncError.AUTH_EXPIRED && container.isCloudSyncConfigured) {
                                         Button(
-                                            enabled = !isConnecting,
+                                            enabled = !isSyncBusy,
                                             onClick = ::connectGoogleAccount,
                                         ) {
                                             Text(if (isConnecting) "Aguardando navegador..." else "Reconectar conta")
@@ -425,7 +433,11 @@ fun CloudSyncSettingsCard(
                                         }
                                     },
                                     onFailure = { error ->
-                                        "Falha ao sincronizar: ${error.message ?: error::class.simpleName}"
+                                        formatSyncFailure(
+                                            syncState = container.syncCoordinator.state.value,
+                                            error = error,
+                                            fallbackPrefix = "Falha ao sincronizar",
+                                        )
                                     },
                                 )
                             }
@@ -525,7 +537,11 @@ fun CloudSyncSettingsCard(
                     container.syncCoordinator.resolveFirstSync(resolution).fold(
                         onSuccess = { "Sincronização inicial concluída" },
                         onFailure = { error ->
-                            "Falha ao sincronizar: ${error.message ?: error::class.simpleName}"
+                            formatSyncFailure(
+                                syncState = container.syncCoordinator.state.value,
+                                error = error,
+                                fallbackPrefix = "Falha ao sincronizar",
+                            )
                         },
                     )
                 }
@@ -552,7 +568,11 @@ fun CloudSyncSettingsCard(
                                 withContext(Dispatchers.Main) {
                                     onFinished(false)
                                 }
-                                "Falha ao restaurar versão: ${error.message ?: error::class.simpleName}"
+                                formatSyncFailure(
+                                    syncState = container.syncCoordinator.state.value,
+                                    error = error,
+                                    fallbackPrefix = "Falha ao restaurar versão",
+                                )
                             },
                         )
                     } catch (e: CancellationException) {
@@ -561,11 +581,15 @@ fun CloudSyncSettingsCard(
                         withContext(Dispatchers.Main) {
                             onFinished(false)
                         }
-                        "Falha ao restaurar versão: ${e.message ?: e::class.simpleName}"
+                        formatSyncFailure(
+                            syncState = container.syncCoordinator.state.value,
+                            error = e,
+                            fallbackPrefix = "Falha ao restaurar versão",
+                        )
                     }
                 }
             },
-            isRestoring = isActionBusy,
+            isRestoring = isSyncBusy,
         )
     }
 
@@ -621,7 +645,11 @@ fun CloudSyncSettingsCard(
                             container.syncCoordinator.forcePush().fold(
                                 onSuccess = { "Dados deste aparelho enviados para a nuvem" },
                                 onFailure = { error ->
-                                    "Falha ao enviar dados: ${error.message ?: error::class.simpleName}"
+                                    formatSyncFailure(
+                                        syncState = container.syncCoordinator.state.value,
+                                        error = error,
+                                        fallbackPrefix = "Falha ao enviar dados",
+                                    )
                                 },
                             )
                         }
@@ -656,7 +684,11 @@ fun CloudSyncSettingsCard(
                             container.syncCoordinator.forcePull().fold(
                                 onSuccess = { "Dados restaurados a partir da nuvem" },
                                 onFailure = { error ->
-                                    "Falha ao baixar dados: ${error.message ?: error::class.simpleName}"
+                                    formatSyncFailure(
+                                        syncState = container.syncCoordinator.state.value,
+                                        error = error,
+                                        fallbackPrefix = "Falha ao baixar dados",
+                                    )
                                 },
                             )
                         }
@@ -681,8 +713,16 @@ fun FirstSyncChoiceDialog(
     onChoose: (FirstSyncResolution) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var submitted by remember { mutableStateOf(false) }
+
+    fun submit(resolution: FirstSyncResolution) {
+        if (submitted) return
+        submitted = true
+        onChoose(resolution)
+    }
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!submitted) onDismiss() },
         title = { Text("Primeira sincronização") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -713,19 +753,22 @@ fun FirstSyncChoiceDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Button(
-                        onClick = { onChoose(FirstSyncResolution.MERGE) },
+                        enabled = !submitted,
+                        onClick = { submit(FirstSyncResolution.MERGE) },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("Mesclar os dois (Recomendado)")
                     }
                     OutlinedButton(
-                        onClick = { onChoose(FirstSyncResolution.USE_REMOTE) },
+                        enabled = !submitted,
+                        onClick = { submit(FirstSyncResolution.USE_REMOTE) },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("Usar o da nuvem")
                     }
                     OutlinedButton(
-                        onClick = { onChoose(FirstSyncResolution.USE_LOCAL) },
+                        enabled = !submitted,
+                        onClick = { submit(FirstSyncResolution.USE_LOCAL) },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("Enviar deste aparelho")
@@ -735,7 +778,10 @@ fun FirstSyncChoiceDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                enabled = !submitted,
+                onClick = onDismiss,
+            ) {
                 Text("Decidir depois")
             }
         },
@@ -804,7 +850,7 @@ private fun CloudVersionHistoryDialog(
                 versions = list.take(MAX_DISPLAYED_CLOUD_VERSIONS)
             }
             .onFailure { error ->
-                loadError = error.message ?: error::class.simpleName
+                loadError = error.message?.takeIf { it.isNotBlank() } ?: error::class.simpleName
             }
         isLoading = false
     }
@@ -958,7 +1004,20 @@ private fun CloudVersionHistoryDialog(
     }
 }
 
-private fun syncErrorMessage(error: SyncError, detail: String): String = when (error) {
+internal fun formatSyncFailure(
+    syncState: SyncUiState,
+    error: Throwable,
+    fallbackPrefix: String,
+): String {
+    val errorState = syncState as? SyncUiState.Error
+    if (errorState != null) {
+        return syncErrorMessage(errorState.error, errorState.message)
+    }
+    val detail = error.message?.takeIf { it.isNotBlank() } ?: error::class.simpleName.orEmpty()
+    return if (detail.isNotBlank()) "$fallbackPrefix: $detail" else "$fallbackPrefix."
+}
+
+internal fun syncErrorMessage(error: SyncError, detail: String): String = when (error) {
     SyncError.AUTH_EXPIRED ->
         "Sessão do Google expirada. Reconecte sua conta para voltar a sincronizar."
     SyncError.NETWORK_UNAVAILABLE ->

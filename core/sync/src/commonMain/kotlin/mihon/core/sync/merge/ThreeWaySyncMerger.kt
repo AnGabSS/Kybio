@@ -574,17 +574,17 @@ class ThreeWaySyncMerger {
         remote: List<SyncTrack>,
         remoteIsNewer: Boolean,
     ): List<SyncTrack> {
-        val localByKey = local.associateBy { it.key() }
-        val remoteByKey = remote.associateBy { it.key() }
-        val allKeys = linkedSetOf<TrackKey>().apply {
-            addAll(localByKey.keys)
-            addAll(remoteByKey.keys)
+        val localByTrackerId = local.associateBy { it.trackerId }
+        val remoteByTrackerId = remote.associateBy { it.trackerId }
+        val allTrackerIds = linkedSetOf<Long>().apply {
+            addAll(localByTrackerId.keys)
+            addAll(remoteByTrackerId.keys)
         }
 
-        return allKeys
-            .mapNotNull { key ->
-                val l = localByKey[key]
-                val r = remoteByKey[key]
+        return allTrackerIds
+            .mapNotNull { trackerId ->
+                val l = localByTrackerId[trackerId]
+                val r = remoteByTrackerId[trackerId]
                 when {
                     l != null && r == null -> l
                     l == null && r != null -> r
@@ -592,7 +592,7 @@ class ThreeWaySyncMerger {
                     else -> null
                 }
             }
-            .sortedWith(compareBy<SyncTrack>({ it.trackerId }, { it.remoteId }))
+            .sortedBy { it.trackerId }
     }
 
     private fun mergeTracksThreeWay(
@@ -601,20 +601,20 @@ class ThreeWaySyncMerger {
         remote: List<SyncTrack>,
         remoteIsNewer: Boolean,
     ): List<SyncTrack> {
-        val baseByKey = base.associateBy { it.key() }
-        val localByKey = local.associateBy { it.key() }
-        val remoteByKey = remote.associateBy { it.key() }
-        val allKeys = linkedSetOf<TrackKey>().apply {
-            addAll(baseByKey.keys)
-            addAll(localByKey.keys)
-            addAll(remoteByKey.keys)
+        val baseByTrackerId = base.associateBy { it.trackerId }
+        val localByTrackerId = local.associateBy { it.trackerId }
+        val remoteByTrackerId = remote.associateBy { it.trackerId }
+        val allTrackerIds = linkedSetOf<Long>().apply {
+            addAll(baseByTrackerId.keys)
+            addAll(localByTrackerId.keys)
+            addAll(remoteByTrackerId.keys)
         }
 
-        return allKeys
-            .mapNotNull { key ->
-                val b = baseByKey[key]
-                val l = localByKey[key]
-                val r = remoteByKey[key]
+        return allTrackerIds
+            .mapNotNull { trackerId ->
+                val b = baseByTrackerId[trackerId]
+                val l = localByTrackerId[trackerId]
+                val r = remoteByTrackerId[trackerId]
                 when {
                     l == b && r == b -> b
                     l != b && r == b -> l
@@ -625,7 +625,7 @@ class ThreeWaySyncMerger {
                     else -> resolveTrackConflict(l, r, remoteIsNewer)
                 }
             }
-            .sortedWith(compareBy<SyncTrack>({ it.trackerId }, { it.remoteId }))
+            .sortedBy { it.trackerId }
     }
 
     private fun resolveTrackConflict(
@@ -766,7 +766,7 @@ class ThreeWaySyncMerger {
         excludedScanlators = excludedScanlators.distinct().sorted(),
         chapters = chapters.sortedBy { it.url },
         history = history.sortedBy { it.chapterUrl },
-        tracks = tracks.sortedWith(compareBy<SyncTrack>({ it.trackerId }, { it.remoteId })),
+        tracks = tracks.sortedBy { it.trackerId },
     )
 
     private fun SyncSnapshot.semanticallyEquals(other: SyncSnapshot): Boolean {
@@ -776,11 +776,7 @@ class ThreeWaySyncMerger {
 
     private fun SyncManga.key(): MangaKey = MangaKey(sourceId, url)
 
-    private fun SyncTrack.key(): TrackKey = TrackKey(trackerId, remoteId)
-
     private data class MangaKey(val sourceId: Long, val url: String)
-
-    private data class TrackKey(val trackerId: Long, val remoteId: Long)
 
     private data class ChapterProgress(
         val read: Boolean,

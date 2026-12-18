@@ -185,6 +185,42 @@ class AndroidGoogleAuthProviderTest {
         recordedTokenRequests.size shouldBe 0
     }
 
+    @Test
+    fun `unsolicited error callback with missing or wrong state does not clear active PKCE session`() = runTest {
+        val pkceFile = File(tempDir.toFile(), "kybio_sync_pkce.json")
+        val recordedTokenRequests = mutableListOf<Map<String, String>>()
+        val oauthClient = createOAuthClient(recordedTokenForms = recordedTokenRequests)
+
+        val provider = AndroidGoogleAuthProvider(
+            oauthClient = oauthClient,
+            isConfigured = true,
+            pendingSessionStore = FilePendingPkceSessionStore(pkceFile, json),
+        )
+        val session = provider.startSignInSession()
+
+        val missingStateError = provider.handleCallbackUri(
+            mockCallbackUri(error = "access_denied", state = null),
+        )
+        missingStateError.isFailure.shouldBeTrue()
+        missingStateError.exceptionOrNull()?.message shouldBe "Invalid OAuth state"
+        pkceFile.exists().shouldBeTrue()
+
+        val wrongStateError = provider.handleCallbackUri(
+            mockCallbackUri(error = "access_denied", state = "wrong-state"),
+        )
+        wrongStateError.isFailure.shouldBeTrue()
+        wrongStateError.exceptionOrNull()?.message shouldBe "Invalid OAuth state"
+        pkceFile.exists().shouldBeTrue()
+        recordedTokenRequests.size shouldBe 0
+
+        val genuineResult = provider.handleCallbackUri(
+            mockCallbackUri(code = "valid-code", state = session.state),
+        )
+        genuineResult.isSuccess.shouldBeTrue()
+        recordedTokenRequests.size shouldBe 1
+        pkceFile.exists().shouldBeFalse()
+    }
+
     private fun createOAuthClient(
         recordedTokenForms: MutableList<Map<String, String>>,
         tokenStore: SyncTokenStore = InMemorySyncTokenStore(),

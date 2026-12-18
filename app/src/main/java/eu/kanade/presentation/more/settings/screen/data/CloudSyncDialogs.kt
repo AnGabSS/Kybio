@@ -290,7 +290,7 @@ fun CloudVersionHistoryDialog(
                 versions = list.take(MAX_DISPLAYED_CLOUD_VERSIONS)
             }
             .onFailure { error ->
-                loadError = error.message ?: error::class.simpleName
+                loadError = error.message?.takeIf { it.isNotBlank() } ?: error::class.simpleName
             }
         isLoading = false
     }

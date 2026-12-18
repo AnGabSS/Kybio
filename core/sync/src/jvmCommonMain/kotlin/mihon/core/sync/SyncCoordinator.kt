@@ -316,10 +316,22 @@ class SyncCoordinator(
     private suspend fun runSyncLocked(): Result<Unit> {
         return runWithSyncState { observedDirtyGen ->
             val baseBytes = baseStore.load()
-            if (baseBytes == null) {
+            val base = if (baseBytes == null) {
+                null
+            } else {
+                try {
+                    codec.decode(baseBytes)
+                } catch (_: CorruptedSnapshotException) {
+                    baseStore.clear()
+                    null
+                } catch (_: UnsupportedSchemaVersionException) {
+                    baseStore.clear()
+                    null
+                }
+            }
+            if (base == null) {
                 runFirstSync(observedDirtyGen)
             } else {
-                val base = codec.decode(baseBytes)
                 mergeAndSync(base = base, observedDirtyGen = observedDirtyGen)
             }
         }
@@ -338,6 +350,16 @@ class SyncCoordinator(
                 )
             }
             local.isEmpty() && remote != null -> {
+                if (dirtyGeneration.get() != observedDirtyGen) {
+                    val latestLocal = exportLocalSnapshot()
+                    if (!latestLocal.isEmpty()) {
+                        _state.value = SyncUiState.NeedsFirstSyncChoice(
+                            local = latestLocal.toSummary(),
+                            remote = remote.toSummary(),
+                        )
+                        return
+                    }
+                }
                 syncRepository.applySnapshot(remote)
                 baseStore.saveAtomically(remoteSnapshot.bytes)
                 finishSyncSuccess(
@@ -378,11 +400,25 @@ class SyncCoordinator(
         observedDirtyGen: Long,
     ) {
         val deviceId = syncPreferences.deviceId().get()
-        val local = exportLocalSnapshot()
+        var currentDirtyGen = observedDirtyGen
+        var local = exportLocalSnapshot()
 
         for (attempt in 0..maxConflictRetries) {
             val remoteSnapshot = storage.fetchLatest()
+            if (dirtyGeneration.get() != currentDirtyGen) {
+                currentDirtyGen = dirtyGeneration.get()
+                local = exportLocalSnapshot()
+            }
+
             if (remoteSnapshot == null) {
+                if (dirtyGeneration.get() != currentDirtyGen) {
+                    if (attempt < maxConflictRetries) {
+                        currentDirtyGen = dirtyGeneration.get()
+                        local = exportLocalSnapshot()
+                        continue
+                    }
+                    throw IllegalStateException("Local data changed concurrently during sync")
+                }
                 val localBytes = codec.encode(local)
                 val uploaded = try {
                     storage.uploadLatest(localBytes, expectedRevisionId = null)
@@ -395,7 +431,7 @@ class SyncCoordinator(
                 baseStore.saveAtomically(localBytes)
                 finishSyncSuccess(
                     revisionId = uploaded.revisionId,
-                    observedDirtyGen = observedDirtyGen,
+                    observedDirtyGen = currentDirtyGen,
                 )
                 return
             }
@@ -411,6 +447,15 @@ class SyncCoordinator(
             )
             val mergedBytes = codec.encode(outcome.merged)
 
+            if (outcome.needsRemoteUpload && dirtyGeneration.get() != currentDirtyGen) {
+                if (attempt < maxConflictRetries) {
+                    currentDirtyGen = dirtyGeneration.get()
+                    local = exportLocalSnapshot()
+                    continue
+                }
+                throw IllegalStateException("Local data changed concurrently during sync")
+            }
+
             val finalRevisionId = if (outcome.needsRemoteUpload) {
                 try {
                     storage.uploadLatest(
@@ -419,6 +464,10 @@ class SyncCoordinator(
                     ).revisionId
                 } catch (e: RemoteConflictException) {
                     if (attempt < maxConflictRetries) {
+                        if (dirtyGeneration.get() != currentDirtyGen) {
+                            currentDirtyGen = dirtyGeneration.get()
+                            local = exportLocalSnapshot()
+                        }
                         continue
                     }
                     throw e
@@ -428,8 +477,25 @@ class SyncCoordinator(
             }
 
             if (outcome.needsLocalApply) {
+                if (dirtyGeneration.get() != currentDirtyGen) {
+                    // Local data changed during network I/O; re-fetch and re-merge so newer local edits are never overwritten.
+                    if (attempt < maxConflictRetries) {
+                        currentDirtyGen = dirtyGeneration.get()
+                        local = exportLocalSnapshot()
+                        continue
+                    }
+                    throw IllegalStateException("Local data changed concurrently during sync")
+                }
                 if (outcome.hasLocalDestructiveChanges) {
                     safetyBackupHook.createSafetyBackup()
+                    if (dirtyGeneration.get() != currentDirtyGen) {
+                        if (attempt < maxConflictRetries) {
+                            currentDirtyGen = dirtyGeneration.get()
+                            local = exportLocalSnapshot()
+                            continue
+                        }
+                        throw IllegalStateException("Local data changed concurrently during sync")
+                    }
                 }
                 syncRepository.applySnapshot(outcome.merged)
             }
@@ -437,7 +503,7 @@ class SyncCoordinator(
             baseStore.saveAtomically(mergedBytes)
             finishSyncSuccess(
                 revisionId = finalRevisionId,
-                observedDirtyGen = observedDirtyGen,
+                observedDirtyGen = currentDirtyGen,
             )
             return
         }
@@ -536,6 +602,9 @@ class SyncCoordinator(
                 _state.value = when {
                     !syncPreferences.enabled().get() -> SyncUiState.Disconnected
                     previousState is SyncUiState.NeedsFirstSyncChoice -> previousState
+                    previousState is SyncUiState.Error -> previousState.copy(
+                        hasPendingChanges = syncPreferences.hasPendingLocalChanges().get(),
+                    )
                     else -> SyncUiState.Idle(
                         lastSyncAtEpochMs = syncPreferences.lastSyncAt().get(),
                         hasPendingChanges = syncPreferences.hasPendingLocalChanges().get(),

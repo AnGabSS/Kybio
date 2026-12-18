@@ -38,6 +38,8 @@ import java.util.Date
 import java.util.Locale
 import kotlin.time.Clock
 
+class EmptyBackupException(message: String) : IllegalStateException(message)
+
 @AssistedInject
 class BackupCreator(
     @Assisted private val isAutoBackup: Boolean,
@@ -113,7 +115,7 @@ class BackupCreator(
                         ),
                     )
                     if (writer.isEmpty) {
-                        throw IllegalStateException(stringProvider.getString(MR.strings.empty_backup_error))
+                        throw EmptyBackupException(stringProvider.getString(MR.strings.empty_backup_error))
                     }
                 }
 

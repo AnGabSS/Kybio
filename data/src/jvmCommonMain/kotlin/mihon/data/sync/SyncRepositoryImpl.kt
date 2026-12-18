@@ -61,50 +61,68 @@ class SyncRepositoryImpl(
         createdAtEpochMs: Long,
         appVersion: String,
     ): SyncSnapshot {
-        val categories = categoryRepository.getAll()
-            .filterNot(Category::isSystemCategory)
-            .sortedWith(compareBy<Category>({ it.order }, { it.name }))
-            .map { category ->
-                SyncCategory(
-                    name = category.name,
-                    order = category.order,
-                    flags = category.flags,
-                )
+        val dbExport = database.transactionWithResult {
+            val categories = categoryRepository.getAll()
+                .filterNot(Category::isSystemCategory)
+                .sortedWith(compareBy<Category>({ it.order }, { it.name }))
+                .map { category ->
+                    SyncCategory(
+                        name = category.name,
+                        order = category.order,
+                        flags = category.flags,
+                    )
+                }
+
+            val mangas = (mangaRepository.getFavorites() + mangaRepository.getReadMangaNotInLibrary())
+                .distinctBy { it.source to it.url }
+                .sortedWith(compareBy<Manga>({ it.source }, { it.url }))
+
+            val exportedMangas = mangas.chunked(EXPORT_CHUNK_SIZE).flatMap { chunk ->
+                exportMangaChunk(chunk)
             }
 
-        val mangas = (mangaRepository.getFavorites() + mangaRepository.getReadMangaNotInLibrary())
-            .distinctBy { it.source to it.url }
-            .sortedWith(compareBy<Manga>({ it.source }, { it.url }))
+            val sourceIds = mangas.map { it.source }.distinct().sorted()
+            val stubSourceNames = linkedMapOf<Long, String>()
+            for (sourceId in sourceIds) {
+                val stubName = stubSourceRepository.getStubSource(sourceId)?.name?.takeIf { it.isNotBlank() }
+                if (stubName != null) {
+                    stubSourceNames[sourceId] = stubName
+                }
+            }
 
-        val exportedMangas = mangas.chunked(EXPORT_CHUNK_SIZE).flatMap { chunk ->
-            exportMangaChunk(chunk)
+            val extensionStores = extensionStoreRepository.getAll()
+                .sortedBy { it.indexUrl }
+                .map { store ->
+                    SyncExtensionStore(
+                        indexUrl = store.indexUrl,
+                        name = store.name,
+                        badgeLabel = store.badgeLabel,
+                        signingKey = store.signingKey,
+                        contactWebsite = store.contact.website,
+                        contactDiscord = store.contact.discord,
+                        isLegacy = store.isLegacy,
+                        extensionListUrl = store.extensionListUrl,
+                        iconUrl = store.iconUrl,
+                    )
+                }
+
+            DbExportResult(
+                categories = categories,
+                mangas = exportedMangas,
+                sourceIds = sourceIds,
+                stubSourceNames = stubSourceNames,
+                extensionStores = extensionStores,
+            )
         }
 
-        val sourceIds = mangas.map { it.source }.distinct().sorted()
         val sources = linkedMapOf<Long, String>()
-        for (sourceId in sourceIds) {
+        for (sourceId in dbExport.sourceIds) {
             val sourceName = sourceManager.get(sourceId)?.name?.takeIf { it.isNotBlank() }
-                ?: stubSourceRepository.getStubSource(sourceId)?.name?.takeIf { it.isNotBlank() }
+                ?: dbExport.stubSourceNames[sourceId]
             if (sourceName != null) {
                 sources[sourceId] = sourceName
             }
         }
-
-        val extensionStores = extensionStoreRepository.getAll()
-            .sortedBy { it.indexUrl }
-            .map { store ->
-                SyncExtensionStore(
-                    indexUrl = store.indexUrl,
-                    name = store.name,
-                    badgeLabel = store.badgeLabel,
-                    signingKey = store.signingKey,
-                    contactWebsite = store.contact.website,
-                    contactDiscord = store.contact.discord,
-                    isLegacy = store.isLegacy,
-                    extensionListUrl = store.extensionListUrl,
-                    iconUrl = store.iconUrl,
-                )
-            }
 
         val sharedPreferences = SyncSharedPreferences(
             hideHentai = hideHentaiPreference(preferenceStore).get(),
@@ -116,10 +134,10 @@ class SyncRepositoryImpl(
             deviceId = deviceId,
             createdAtEpochMs = createdAtEpochMs,
             appVersion = appVersion,
-            categories = categories,
-            mangas = exportedMangas,
+            categories = dbExport.categories,
+            mangas = dbExport.mangas,
             sources = sources,
-            extensionStores = extensionStores,
+            extensionStores = dbExport.extensionStores,
             sharedPreferences = sharedPreferences,
         )
     }
@@ -564,6 +582,14 @@ class SyncRepositoryImpl(
             )
         }
     }
+
+    private data class DbExportResult(
+        val categories: List<SyncCategory>,
+        val mangas: List<SyncManga>,
+        val sourceIds: List<Long>,
+        val stubSourceNames: Map<Long, String>,
+        val extensionStores: List<SyncExtensionStore>,
+    )
 
     private companion object {
         const val EXPORT_CHUNK_SIZE = 100

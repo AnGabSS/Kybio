@@ -929,6 +929,176 @@ class SyncCoordinatorTest {
         store.load().shouldBeNull()
     }
 
+    @Test
+    fun `concurrent local edit during mergeAndSync fetchLatest is preserved in local DB and remote upload`() = runTest {
+        val base = sampleSnapshot(
+            deviceId = "base",
+            createdAtEpochMs = 1_700_000_000_000L,
+            mangas = listOf(favoriteManga(url = "/manga/base", readChapterUrl = "/ch/1")),
+        )
+        val remote = sampleSnapshot(
+            deviceId = "remote",
+            createdAtEpochMs = 1_700_000_010_000L,
+            mangas = listOf(
+                favoriteManga(url = "/manga/base", readChapterUrl = "/ch/1"),
+                favoriteManga(url = "/manga/remote-added", readChapterUrl = "/ch/2"),
+            ),
+        )
+        val fetchStarted = CompletableDeferred<Unit>()
+        val releaseFetch = CompletableDeferred<Unit>()
+        val harness = createHarness(scope = backgroundScope, initialLocal = base)
+        harness.syncPreferences.enabled().set(true)
+        harness.syncPreferences.autoSyncEnabled().set(false)
+        harness.baseStore.saveAtomically(codec.encode(base))
+        harness.storage.setLatest(codec.encode(remote), revisionId = "rev-1", modifiedAtEpochMs = 1_700_000_010_000L)
+        harness.storage.onFetch = { callNumber ->
+            if (callNumber == 1) {
+                fetchStarted.complete(Unit)
+                releaseFetch.await()
+            }
+        }
+
+        val syncJob = launch {
+            val result = harness.coordinator.syncNow(SyncTrigger.MANUAL)
+            result.isSuccess.shouldBeTrue()
+        }
+
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000L) {
+                fetchStarted.await()
+            }
+        }
+
+        // Simulate a local edit arriving while fetchLatest() is suspended over the network.
+        harness.repository.currentSnapshot = base.copy(
+            mangas = base.mangas + favoriteManga(url = "/manga/local-concurrent", readChapterUrl = "/ch/3"),
+        )
+        harness.coordinator.markLocalDirty()
+
+        releaseFetch.complete(Unit)
+        syncJob.join()
+
+        val expectedUrls = listOf("/manga/base", "/manga/local-concurrent", "/manga/remote-added")
+        harness.repository.currentSnapshot.mangas.map { it.url } shouldContainExactly expectedUrls
+        val uploaded = harness.storage.latestSnapshot.shouldNotBeNull().bytes.let(codec::decode)
+        uploaded.mangas.map { it.url } shouldContainExactly expectedUrls
+        harness.baseStore.load().shouldNotBeNull().let(codec::decode) shouldBe uploaded
+        harness.coordinator.state.value.shouldBeInstanceOf<SyncUiState.Idle>()
+    }
+
+    @Test
+    fun `concurrent local edit during uploadLatest re-merges instead of overwriting local DB`() = runTest {
+        val base = sampleSnapshot(
+            deviceId = "base",
+            createdAtEpochMs = 1_700_000_000_000L,
+            mangas = listOf(favoriteManga(url = "/manga/base", readChapterUrl = "/ch/1")),
+        )
+        val initialLocal = base.copy(
+            mangas = base.mangas + favoriteManga(url = "/manga/local-initial", readChapterUrl = "/ch/2"),
+        )
+        val remote = base.copy(
+            deviceId = "remote",
+            createdAtEpochMs = 1_700_000_010_000L,
+            mangas = base.mangas + favoriteManga(url = "/manga/remote-added", readChapterUrl = "/ch/3"),
+        )
+        val harness = createHarness(scope = backgroundScope, initialLocal = initialLocal)
+        harness.syncPreferences.enabled().set(true)
+        harness.syncPreferences.autoSyncEnabled().set(false)
+        harness.baseStore.saveAtomically(codec.encode(base))
+        harness.storage.setLatest(codec.encode(remote), revisionId = "rev-1", modifiedAtEpochMs = 1_700_000_010_000L)
+        harness.storage.onUploadSucceeded = {
+            if (harness.storage.uploadCalls == 1) {
+                // Simulate a local edit landing right as the first upload completes, before applySnapshot runs.
+                harness.repository.currentSnapshot = initialLocal.copy(
+                    mangas =
+                    initialLocal.mangas + favoriteManga(url = "/manga/local-mid-upload", readChapterUrl = "/ch/4"),
+                )
+                harness.coordinator.markLocalDirty()
+            }
+        }
+
+        val result = harness.coordinator.syncNow(SyncTrigger.MANUAL)
+
+        result.isSuccess.shouldBeTrue()
+        harness.storage.uploadCalls shouldBe 2
+        val expectedUrls = listOf(
+            "/manga/base",
+            "/manga/local-initial",
+            "/manga/local-mid-upload",
+            "/manga/remote-added",
+        )
+        harness.repository.currentSnapshot.mangas.map { it.url } shouldContainExactly expectedUrls
+        val uploaded = harness.storage.latestSnapshot.shouldNotBeNull().bytes.let(codec::decode)
+        uploaded.mangas.map { it.url } shouldContainExactly expectedUrls
+    }
+
+    @Test
+    fun `CancellationException while syncing from Error restores Error state instead of Idle`() = runTest {
+        val local = sampleSnapshot(
+            deviceId = "local",
+            createdAtEpochMs = 1_700_000_001_000L,
+            mangas = listOf(favoriteManga(url = "/manga/1", readChapterUrl = "/ch/1")),
+        )
+        val harness = createHarness(scope = backgroundScope, initialLocal = local)
+        harness.syncPreferences.enabled().set(true)
+        harness.syncPreferences.hasPendingLocalChanges().set(true)
+        harness.storage.fetchFailure = AuthExpiredException("Token revoked")
+
+        val failed = harness.coordinator.syncNow(SyncTrigger.MANUAL)
+        failed.isFailure.shouldBeTrue()
+        val initialError = harness.coordinator.state.value.shouldBeInstanceOf<SyncUiState.Error>()
+        initialError.error shouldBe SyncError.AUTH_EXPIRED
+
+        val fetchStarted = CompletableDeferred<Unit>()
+        harness.storage.fetchFailure = null
+        harness.storage.onFetch = {
+            fetchStarted.complete(Unit)
+            awaitCancellation()
+        }
+
+        val cancelledSync = launch {
+            val _ = harness.coordinator.syncNow(SyncTrigger.MANUAL)
+        }
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000L) {
+                fetchStarted.await()
+            }
+        }
+        harness.coordinator.state.value shouldBe SyncUiState.Syncing
+
+        cancelledSync.cancel()
+        cancelledSync.join()
+
+        val restored = harness.coordinator.state.value.shouldBeInstanceOf<SyncUiState.Error>()
+        restored.error shouldBe SyncError.AUTH_EXPIRED
+        restored.message shouldBe initialError.message
+        restored.hasPendingChanges.shouldBeTrue()
+    }
+
+    @Test
+    fun `corrupted local base kbs is cleared and falls back to first sync instead of CORRUPTED_REMOTE`() = runTest {
+        val local = sampleSnapshot(
+            deviceId = "local",
+            createdAtEpochMs = 1_700_000_002_000L,
+            mangas = listOf(favoriteManga(url = "/manga/local", readChapterUrl = "/ch/1")),
+        )
+        val remote = sampleSnapshot(
+            deviceId = "remote",
+            createdAtEpochMs = 1_700_000_005_000L,
+            mangas = listOf(favoriteManga(url = "/manga/remote", readChapterUrl = "/ch/2")),
+        )
+        val harness = createHarness(scope = backgroundScope, initialLocal = local)
+        harness.syncPreferences.enabled().set(true)
+        harness.baseStore.saveAtomically(byteArrayOf(0x00, 0x01, 0x02, 0x03, 0x04))
+        harness.storage.setLatest(codec.encode(remote), revisionId = "rev-1", modifiedAtEpochMs = 1_700_000_005_000L)
+
+        val result = harness.coordinator.syncNow(SyncTrigger.MANUAL)
+
+        result.isSuccess.shouldBeTrue()
+        harness.baseFile.exists().shouldBeFalse()
+        harness.coordinator.state.value.shouldBeInstanceOf<SyncUiState.NeedsFirstSyncChoice>()
+    }
+
     private fun createHarness(
         scope: CoroutineScope,
         initialLocal: SyncSnapshot = sampleSnapshot(deviceId = "empty", createdAtEpochMs = 1_700_000_000_000L),
