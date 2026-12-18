@@ -7,6 +7,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.webkit.WebView
 import androidx.core.content.ContextCompat
@@ -40,6 +42,7 @@ import eu.kanade.tachiyomi.data.coil.MangaCoverFetcher
 import eu.kanade.tachiyomi.data.coil.MangaCoverKeyer
 import eu.kanade.tachiyomi.data.coil.MangaKeyer
 import eu.kanade.tachiyomi.data.notification.Notifications
+import eu.kanade.tachiyomi.data.sync.AndroidSyncLifecycleObserver
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.network.NetworkPreferences
@@ -48,6 +51,7 @@ import eu.kanade.tachiyomi.util.system.DeviceUtil
 import eu.kanade.tachiyomi.util.system.WebViewUtil
 import eu.kanade.tachiyomi.util.system.animatorDurationScale
 import eu.kanade.tachiyomi.util.system.cancelNotification
+import eu.kanade.tachiyomi.util.system.connectivityManager
 import eu.kanade.tachiyomi.util.system.isDebugBuildType
 import eu.kanade.tachiyomi.util.system.notify
 import kotlinx.coroutines.CoroutineScope
@@ -63,6 +67,8 @@ import mihon.core.metro.AppCoroutineScope
 import mihon.core.metro.GraphProvider
 import mihon.core.migration.Migration
 import mihon.core.migration.Migrator
+import mihon.core.sync.SyncCoordinator
+import mihon.domain.sync.service.SyncPreferences
 import mihon.telemetry.TelemetryConfig
 import org.conscrypt.Conscrypt
 import tachiyomi.core.common.i18n.stringResource
@@ -110,6 +116,10 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
     @Inject @AppCoroutineScope
     private lateinit var scope: CoroutineScope
 
+    @Inject private lateinit var syncCoordinator: SyncCoordinator
+
+    @Inject private lateinit var syncPreferences: SyncPreferences
+
     private val disableIncognitoReceiver = DisableIncognitoReceiver()
 
     @SuppressLint("LaunchActivityFromNotification")
@@ -144,6 +154,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         setupNotificationChannels()
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(this)
+        registerCloudSyncObservers()
 
         // Show notification to disable Incognito Mode when it's enabled
         basePreferences.incognitoMode.changes()
@@ -289,6 +300,28 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             Notifications.createChannels(this)
         } catch (e: Exception) {
             logcat(LogPriority.ERROR, e) { "Failed to modify notification channels" }
+        }
+    }
+
+    private fun registerCloudSyncObservers() {
+        val syncLifecycleObserver = AndroidSyncLifecycleObserver(
+            syncCoordinator = syncCoordinator,
+            syncPreferences = syncPreferences,
+            scope = scope,
+        )
+        ProcessLifecycleOwner.get().lifecycle.addObserver(syncLifecycleObserver)
+
+        try {
+            connectivityManager.registerDefaultNetworkCallback(
+                object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        syncLifecycleObserver.onNetworkAvailable()
+                    }
+                },
+            )
+        } catch (e: Exception) {
+            // Some Android 11 builds throw SecurityException when registering the default network callback.
+            logcat(LogPriority.WARN, e) { "Failed to register cloud sync network callback" }
         }
     }
 

@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import mihon.core.metro.AppCoroutineScope
+import mihon.core.sync.SyncCoordinator
 import tachiyomi.domain.category.interactor.CreateCategoryWithName
 import tachiyomi.domain.category.interactor.DeleteCategory
 import tachiyomi.domain.category.interactor.GetCategories
@@ -41,6 +42,7 @@ class CategoryViewModel(
     private val deleteCategory: DeleteCategory,
     private val reorderCategory: ReorderCategory,
     private val renameCategory: RenameCategory,
+    private val syncCoordinator: SyncCoordinator,
 ) : ViewModel() {
 
     private val _events: Channel<CategoryEvent> = Channel()
@@ -62,8 +64,8 @@ class CategoryViewModel(
     fun createCategory(name: String) {
         viewModelScope.launch {
             when (createCategoryWithName.await(name)) {
+                is CreateCategoryWithName.Result.Success -> syncCoordinator.markLocalDirty()
                 is CreateCategoryWithName.Result.InternalError -> _events.send(CategoryEvent.InternalError)
-                else -> {}
             }
         }
     }
@@ -72,8 +74,8 @@ class CategoryViewModel(
         viewModelScope.launch {
             // The deletion finishes even if the screen is left while it runs
             when (appScope.async { deleteCategory.await(categoryId = categoryId) }.await()) {
+                is DeleteCategory.Result.Success -> syncCoordinator.markLocalDirty()
                 is DeleteCategory.Result.InternalError -> _events.send(CategoryEvent.InternalError)
-                else -> {}
             }
         }
     }
@@ -81,8 +83,9 @@ class CategoryViewModel(
     fun changeOrder(category: Category, newIndex: Int) {
         viewModelScope.launch {
             when (reorderCategory.await(category, newIndex)) {
+                is ReorderCategory.Result.Success -> syncCoordinator.markLocalDirty()
                 is ReorderCategory.Result.InternalError -> _events.send(CategoryEvent.InternalError)
-                else -> {}
+                is ReorderCategory.Result.Unchanged -> {}
             }
         }
     }
@@ -90,8 +93,8 @@ class CategoryViewModel(
     fun renameCategory(category: Category, name: String) {
         viewModelScope.launch {
             when (renameCategory.await(category, name)) {
+                is RenameCategory.Result.Success -> syncCoordinator.markLocalDirty()
                 is RenameCategory.Result.InternalError -> _events.send(CategoryEvent.InternalError)
-                else -> {}
             }
         }
     }

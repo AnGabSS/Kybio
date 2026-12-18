@@ -47,6 +47,7 @@ import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import mihon.core.common.utils.mutate
 import mihon.core.metro.AppCoroutineScope
+import mihon.core.sync.SyncCoordinator
 import mihon.domain.library.model.search.QueryNode
 import mihon.feature.library.matches
 import tachiyomi.core.common.preference.CheckboxState
@@ -98,6 +99,7 @@ class LibraryViewModel(
     private val downloadManager: DownloadManager,
     private val downloadCache: DownloadCache,
     private val trackerManager: TrackerManager,
+    private val syncCoordinator: SyncCoordinator,
 ) : ViewModel() {
 
     private val subscriberGate = SubscriberGate()
@@ -552,6 +554,9 @@ class LibraryViewModel(
                     read = read,
                 )
             }
+            if (selection.isNotEmpty()) {
+                syncCoordinator.markLocalDirty()
+            }
         }
         clearSelection()
     }
@@ -573,6 +578,9 @@ class LibraryViewModel(
                     }
                 }
                 updateManga.awaitAll(toDelete)
+                if (toDelete.isNotEmpty()) {
+                    syncCoordinator.markLocalDirty()
+                }
             }
 
             if (deleteChapters) {
@@ -602,6 +610,9 @@ class LibraryViewModel(
                     .toList()
 
                 setMangaCategories.await(manga.id, categoryIds)
+            }
+            if (mangaList.isNotEmpty()) {
+                syncCoordinator.markLocalDirty()
             }
         }
     }

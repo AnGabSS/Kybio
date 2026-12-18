@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import mihon.core.metro.AppCoroutineScope
+import mihon.core.sync.SyncCoordinator
 import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.core.common.preference.mapAsCheckboxState
 import tachiyomi.domain.category.interactor.GetCategories
@@ -79,6 +80,7 @@ class BrowseSourceViewModel(
     private val getManga: GetManga,
     private val updateManga: UpdateManga,
     private val addTracks: AddTracks,
+    private val syncCoordinator: SyncCoordinator,
     getIncognitoState: GetIncognitoState,
 ) : ViewModel() {
 
@@ -248,6 +250,7 @@ class BrowseSourceViewModel(
             }
 
             updateManga.await(update)
+            syncCoordinator.markLocalDirty()
         }
     }
 
@@ -312,6 +315,7 @@ class BrowseSourceViewModel(
                 mangaId = manga.id,
                 categoryIds = categoryIds.toList(),
             )
+            syncCoordinator.markLocalDirty()
         }
     }
 

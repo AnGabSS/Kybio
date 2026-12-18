@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import mihon.core.sync.SyncCoordinator
 import mihon.domain.extension.interactor.AddExtensionStore
 import mihon.domain.extension.interactor.GetExtensionStores
 import mihon.domain.extension.interactor.RemoveExtensionStore
@@ -35,6 +36,7 @@ class ExtensionStoresViewModel(
     private val removeExtensionStore: RemoveExtensionStore,
     private val updateExtensionStores: UpdateExtensionStores,
     private val extensionManager: ExtensionManager,
+    private val syncCoordinator: SyncCoordinator,
 ) : ViewModel() {
 
     private val dialog = MutableStateFlow<ExtensionStoreDialog?>(null)
@@ -64,6 +66,7 @@ class ExtensionStoresViewModel(
             }
             addExtensionStore(baseUrl)
                 .onSuccess {
+                    syncCoordinator.markLocalDirty()
                     extensionManager.findAvailableExtensions()
                     dismissDialog()
                 }
@@ -100,6 +103,7 @@ class ExtensionStoresViewModel(
     fun deleteRepo(baseUrl: String) {
         viewModelScope.launch(Dispatchers.IO) {
             removeExtensionStore(baseUrl)
+            syncCoordinator.markLocalDirty()
             extensionManager.findAvailableExtensions()
         }
     }

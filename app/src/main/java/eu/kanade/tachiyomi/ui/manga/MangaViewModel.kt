@@ -76,6 +76,7 @@ import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.core.metro.AppCoroutineScope
+import mihon.core.sync.SyncCoordinator
 import mihon.domain.chapter.interactor.FilterChaptersForDownload
 import mihon.domain.discover.chapterGridPreference
 import mihon.domain.source.interactor.UpdateMangaFromRemote
@@ -146,6 +147,7 @@ class MangaViewModel(
     private val sourceManager: SourceManager,
     private val refreshTracks: RefreshTracks,
     private val coverCache: CoverCache,
+    private val syncCoordinator: SyncCoordinator,
     preferenceStore: PreferenceStore,
 ) : ViewModel() {
 
@@ -428,6 +430,7 @@ class MangaViewModel(
             if (isFavorited) {
                 // Remove from library
                 if (updateManga.awaitUpdateFavorite(manga.id, false)) {
+                    syncCoordinator.markLocalDirty()
                     manga.removeCovers(coverCache)
                     onRemoved()
                 }
@@ -452,6 +455,7 @@ class MangaViewModel(
                     defaultCategory != null -> {
                         val result = updateManga.awaitUpdateFavorite(manga.id, true)
                         if (!result) return@launch
+                        syncCoordinator.markLocalDirty()
                         moveMangaToCategory(defaultCategory)
                     }
 
@@ -459,6 +463,7 @@ class MangaViewModel(
                     defaultCategoryId == 0L || categories.isEmpty() -> {
                         val result = updateManga.awaitUpdateFavorite(manga.id, true)
                         if (!result) return@launch
+                        syncCoordinator.markLocalDirty()
                         moveMangaToCategory(null)
                     }
 
@@ -543,7 +548,9 @@ class MangaViewModel(
         if (manga.favorite) return
 
         viewModelScope.launch {
-            updateManga.awaitUpdateFavorite(manga.id, true)
+            if (updateManga.awaitUpdateFavorite(manga.id, true)) {
+                syncCoordinator.markLocalDirty()
+            }
         }
     }
 
@@ -560,6 +567,7 @@ class MangaViewModel(
     private fun moveMangaToCategory(categoryIds: List<Long>) {
         viewModelScope.launch {
             setMangaCategories.await(mangaId, categoryIds)
+            syncCoordinator.markLocalDirty()
         }
     }
 
@@ -791,6 +799,7 @@ class MangaViewModel(
                     read = read,
                     chapters = chapters.toTypedArray(),
                 )
+                syncCoordinator.markLocalDirty()
             }.join()
 
             if (!read || successState?.hasLoggedInTrackers == false || autoTrackState == AutoTrackState.NEVER) {
@@ -857,10 +866,13 @@ class MangaViewModel(
      */
     fun bookmarkChapters(chapters: List<Chapter>, bookmarked: Boolean) {
         viewModelScope.launch {
-            chapters
+            val updates = chapters
                 .filterNot { it.bookmark == bookmarked }
                 .map { ChapterUpdate(it.id) { bookmark = bookmarked } }
-                .let { updateChapter.awaitAll(it) }
+            if (updates.isNotEmpty()) {
+                updateChapter.awaitAll(updates)
+                syncCoordinator.markLocalDirty()
+            }
         }
         toggleAllSelection(false)
     }

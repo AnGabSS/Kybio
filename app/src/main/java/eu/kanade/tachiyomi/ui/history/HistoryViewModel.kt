@@ -34,6 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import logcat.LogPriority
 import mihon.core.metro.AppCoroutineScope
+import mihon.core.sync.SyncCoordinator
 import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.core.common.preference.mapAsCheckboxState
 import tachiyomi.core.common.util.lang.SubscriberGate
@@ -70,6 +71,7 @@ class HistoryViewModel(
     private val setMangaCategories: SetMangaCategories,
     private val updateManga: UpdateManga,
     private val sourceManager: SourceManager,
+    private val syncCoordinator: SyncCoordinator,
 ) : ViewModel() {
 
     private val subscriberGate = SubscriberGate()
@@ -136,12 +138,14 @@ class HistoryViewModel(
     fun removeFromHistory(history: HistoryWithRelations) {
         viewModelScope.launch {
             removeHistory.await(history)
+            syncCoordinator.markLocalDirty()
         }
     }
 
     fun removeAllFromHistory(mangaId: Long) {
         viewModelScope.launch {
             removeHistory.await(mangaId)
+            syncCoordinator.markLocalDirty()
         }
     }
 
@@ -149,6 +153,7 @@ class HistoryViewModel(
         viewModelScope.launch {
             val result = removeHistory.awaitAll()
             if (!result) return@launch
+            syncCoordinator.markLocalDirty()
             _events.send(Event.HistoryCleared)
         }
     }
@@ -178,6 +183,7 @@ class HistoryViewModel(
     private fun moveMangaToCategory(mangaId: Long, categoryIds: List<Long>) {
         viewModelScope.launch {
             setMangaCategories.await(mangaId, categoryIds)
+            syncCoordinator.markLocalDirty()
         }
     }
 
@@ -186,7 +192,9 @@ class HistoryViewModel(
         if (manga.favorite) return
 
         viewModelScope.launch {
-            updateManga.awaitUpdateFavorite(manga.id, true)
+            if (updateManga.awaitUpdateFavorite(manga.id, true)) {
+                syncCoordinator.markLocalDirty()
+            }
         }
     }
 
@@ -221,6 +229,7 @@ class HistoryViewModel(
                 defaultCategory != null -> {
                     val result = updateManga.awaitUpdateFavorite(manga.id, true)
                     if (!result) return@launch
+                    syncCoordinator.markLocalDirty()
                     moveMangaToCategory(manga.id, defaultCategory)
                 }
 
@@ -228,6 +237,7 @@ class HistoryViewModel(
                 defaultCategoryId == 0L || categories.isEmpty() -> {
                     val result = updateManga.awaitUpdateFavorite(manga.id, true)
                     if (!result) return@launch
+                    syncCoordinator.markLocalDirty()
                     moveMangaToCategory(manga.id, null)
                 }
 

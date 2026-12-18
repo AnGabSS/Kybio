@@ -75,6 +75,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.core.metro.AppCoroutineScope
+import mihon.core.sync.SyncCoordinator
+import mihon.core.sync.SyncTrigger
 import mihon.data.cache.ChapterCache
 import tachiyomi.core.common.preference.toggle
 import tachiyomi.core.common.util.system.logcat
@@ -127,6 +129,7 @@ class ReaderViewModel(
     private val coverCache: CoverCache,
     private val chapterCache: ChapterCache,
     private val downloadCache: DownloadCache,
+    private val syncCoordinator: SyncCoordinator,
 ) : ViewModel() {
 
     @AssistedFactory
@@ -339,6 +342,12 @@ class ReaderViewModel(
      */
     fun onActivityFinish() {
         deletePendingChapters()
+        if (incognitoMode) return
+        appScope.launch(Dispatchers.Main.immediate) {
+            updateHistory()
+            progressWrites.withLock { }
+            val _ = syncCoordinator.syncNow(SyncTrigger.READER_EXIT)
+        }
     }
 
     /**
@@ -702,6 +711,7 @@ class ReaderViewModel(
                         lastPageRead = chapter.lastPageRead
                     },
                 )
+                syncCoordinator.markLocalDirty()
             }
         }
     }
@@ -755,6 +765,7 @@ class ReaderViewModel(
             chapterReadStartTime = null
 
             upsertHistory.await(HistoryUpdate(chapterId, endTime, sessionReadDuration))
+            syncCoordinator.markLocalDirty()
         }
     }
 
@@ -810,6 +821,7 @@ class ReaderViewModel(
                     bookmark = bookmarked
                 },
             )
+            syncCoordinator.markLocalDirty()
         }
 
         mutableState.update {

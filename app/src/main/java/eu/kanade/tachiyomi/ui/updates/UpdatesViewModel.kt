@@ -48,6 +48,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.minus
 import logcat.LogPriority
 import mihon.core.metro.AppCoroutineScope
+import mihon.core.sync.SyncCoordinator
 import tachiyomi.core.common.preference.TriState
 import tachiyomi.core.common.util.lang.SubscriberGate
 import tachiyomi.core.common.util.lang.pausedWhileUnsubscribed
@@ -81,6 +82,7 @@ class UpdatesViewModel(
     private val getChapter: GetChapter,
     private val libraryPreferences: LibraryPreferences,
     private val updatesPreferences: UpdatesPreferences,
+    private val syncCoordinator: SyncCoordinator,
 ) : ViewModel() {
 
     private val subscriberGate = SubscriberGate()
@@ -306,12 +308,16 @@ class UpdatesViewModel(
      */
     fun markUpdatesRead(updates: List<UpdatesItem>, read: Boolean) {
         appScope.launch {
-            val _ = setReadStatus.await(
-                read = read,
-                chapters = updates
-                    .mapNotNull { getChapter.await(it.update.chapterId) }
-                    .toTypedArray(),
-            )
+            val chapters = updates
+                .mapNotNull { getChapter.await(it.update.chapterId) }
+                .toTypedArray()
+            if (chapters.isNotEmpty()) {
+                val _ = setReadStatus.await(
+                    read = read,
+                    chapters = chapters,
+                )
+                syncCoordinator.markLocalDirty()
+            }
         }
         toggleAllSelection(false)
     }
@@ -322,10 +328,13 @@ class UpdatesViewModel(
      */
     fun bookmarkUpdates(updates: List<UpdatesItem>, bookmark: Boolean) {
         viewModelScope.launch {
-            updates
+            val chapterUpdates = updates
                 .filterNot { it.update.bookmark == bookmark }
                 .map { ChapterUpdate(it.update.chapterId) { this.bookmark = bookmark } }
-                .let { updateChapter.awaitAll(it) }
+            if (chapterUpdates.isNotEmpty()) {
+                updateChapter.awaitAll(chapterUpdates)
+                syncCoordinator.markLocalDirty()
+            }
         }
         toggleAllSelection(false)
     }

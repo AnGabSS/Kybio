@@ -40,8 +40,10 @@ import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences
 import eu.kanade.tachiyomi.ui.setting.sync.GoogleSyncOAuthCallbackActivity
 import eu.kanade.tachiyomi.ui.setting.track.BaseOAuthLoginActivity
 import eu.kanade.tachiyomi.util.CrashLogUtil
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.protobuf.ProtoBuf
+import mihon.core.metro.AppCoroutineScope
 import mihon.core.metro.IsDebugBuild
 import mihon.core.sync.SafetyBackupHook
 import mihon.core.sync.SyncCoordinator
@@ -85,6 +87,9 @@ interface AppGraph : ViewModelGraph {
     fun inject(extensionInstallActivity: ExtensionInstallActivity)
 
     val context: Context
+
+    @AppCoroutineScope
+    val appCoroutineScope: CoroutineScope
 
     val viewModelFactory: MetroViewModelFactory
 

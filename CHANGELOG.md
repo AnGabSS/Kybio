@@ -12,6 +12,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 ### Added
+- Sync your library, reading progress, categories, history and sources across your phone and computer using Google Drive (Settings → Data and storage)
 - Show 3D book covers with interactive tilt in the computer app
 - Add jump-to-start and jump-to-end buttons next to the chapter scrollbar in the computer app
 - Give the computer app a new look: a home screen to pick up where you left off, colors that follow each cover, and a menu at the top

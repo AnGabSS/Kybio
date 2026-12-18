@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -13,17 +14,23 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MultiChoiceSegmentedButtonRow
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,10 +42,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.hippo.unifile.UniFile
 import eu.kanade.presentation.more.settings.Preference
+import eu.kanade.presentation.more.settings.screen.data.CloudVersionHistoryDialog
+import eu.kanade.presentation.more.settings.screen.data.DisconnectCloudSyncDialog
+import eu.kanade.presentation.more.settings.screen.data.FirstSyncChoiceDialog
+import eu.kanade.presentation.more.settings.screen.data.ForcePullCloudSyncDialog
+import eu.kanade.presentation.more.settings.screen.data.ForcePushCloudSyncDialog
 import eu.kanade.presentation.more.settings.screen.data.StorageInfo
+import eu.kanade.presentation.more.settings.screen.data.disconnectCloudSync
+import eu.kanade.presentation.more.settings.screen.data.formatSyncTimestamp
+import eu.kanade.presentation.more.settings.screen.data.syncErrorMessage
 import eu.kanade.presentation.more.settings.widget.BasePreferenceWidget
 import eu.kanade.presentation.more.settings.widget.PrefsHorizontalPadding
 import eu.kanade.presentation.util.relativeTimeSpanString
@@ -48,17 +64,23 @@ import eu.kanade.tachiyomi.data.export.LibraryExporter
 import eu.kanade.tachiyomi.data.export.LibraryExporter.ExportOptions
 import eu.kanade.tachiyomi.util.system.DeviceUtil
 import eu.kanade.tachiyomi.util.system.launchOrToast
+import eu.kanade.tachiyomi.util.system.startActivityOrToast
 import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import logcat.LogPriority
 import mihon.app.di.appGraph
 import mihon.core.navigation.CreateBackupRoute
 import mihon.core.navigation.LocalNavigator
 import mihon.core.navigation.RestoreBackupRoute
+import mihon.core.sync.SyncError
+import mihon.core.sync.SyncTrigger
+import mihon.core.sync.SyncUiState
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.automirroredrounded.Help
 import tachiyomi.core.common.i18n.stringResource
@@ -74,6 +96,8 @@ import tachiyomi.presentation.core.util.collectAsState
 
 @Serializable
 data object SettingsDataScreen : SearchableSettings {
+
+    private val cloudSyncActionBusy = MutableStateFlow(false)
 
     val restorePreferenceKeyString = MR.strings.label_backup
 
@@ -104,6 +128,7 @@ data object SettingsDataScreen : SearchableSettings {
             getStorageLocationPref(storagePreferences = storagePreferences),
             Preference.PreferenceItem.InfoPreference(stringResource(MR.strings.pref_storage_location_info)),
 
+            getCloudSyncGroup(),
             getBackupAndRestoreGroup(backupPreferences = backupPreferences),
             getDataGroup(),
             getExportGroup(),
@@ -170,6 +195,387 @@ data object SettingsDataScreen : SearchableSettings {
             title = stringResource(MR.strings.pref_storage_location),
             subtitle = storageLocationText(storagePreferences.baseStorageDirectory),
             onClick = { pickStorageLocation.launchOrToast(context, null) },
+        )
+    }
+
+    @Composable
+    private fun getCloudSyncGroup(): Preference.PreferenceGroup {
+        val context = LocalContext.current
+        val appContext = remember(context) { context.applicationContext }
+        val graph = remember(context) { context.appGraph }
+        val appScope = remember(graph) { graph.appCoroutineScope }
+        val syncPreferences = remember(graph) { graph.syncPreferences }
+        val syncCoordinator = remember(graph) { graph.syncCoordinator }
+        val googleOAuthClient = remember(graph) { graph.googleOAuthClient }
+        val authProvider = remember(graph) { graph.androidGoogleAuthProvider }
+        val isCloudSyncConfigured = remember(graph) { graph.isCloudSyncConfigured }
+
+        val syncState by syncCoordinator.state.collectAsState()
+        val isActionBusy by cloudSyncActionBusy.collectAsState()
+        val connectedEmail by remember(syncPreferences) { syncPreferences.connectedEmail() }.collectAsState()
+        val lastSyncAtEpochMs by remember(syncPreferences) { syncPreferences.lastSyncAt() }.collectAsState()
+
+        var showVersionHistoryDialog by remember { mutableStateOf(false) }
+        var showDisconnectDialog by remember { mutableStateOf(false) }
+        var showForcePushDialog by remember { mutableStateOf(false) }
+        var showForcePullDialog by remember { mutableStateOf(false) }
+        var showManualFirstSyncDialog by remember { mutableStateOf(false) }
+
+        val isSyncBusy = isActionBusy || syncState is SyncUiState.Syncing
+
+        fun launchSyncAction(block: suspend () -> String?) {
+            if (syncState is SyncUiState.Syncing) return
+            if (!cloudSyncActionBusy.compareAndSet(false, true)) return
+            // Launch on app scope so leaving Settings never cancels sync, restore, or disconnect mid-flight.
+            appScope.launch {
+                try {
+                    val message = block()
+                    if (message != null) {
+                        withContext(Dispatchers.Main) {
+                            appContext.toast(message)
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logcat(LogPriority.ERROR, e) { "Cloud sync action failed" }
+                    val detail = e.message?.takeIf { it.isNotBlank() } ?: e::class.simpleName.orEmpty()
+                    withContext(Dispatchers.Main) {
+                        appContext.toast(appContext.stringResource(MR.strings.sync_failed, detail))
+                    }
+                } finally {
+                    cloudSyncActionBusy.value = false
+                }
+            }
+        }
+
+        fun startGoogleSignIn() {
+            if (!isCloudSyncConfigured || isSyncBusy) return
+            launchSyncAction {
+                val intent = withContext(Dispatchers.IO) {
+                    authProvider.buildSignInIntent(appContext)
+                }
+                withContext(Dispatchers.Main) {
+                    appContext.startActivityOrToast(intent)
+                }
+                null
+            }
+        }
+
+        val pendingFirstSync = syncState as? SyncUiState.NeedsFirstSyncChoice
+        if (showManualFirstSyncDialog && pendingFirstSync != null) {
+            FirstSyncChoiceDialog(
+                local = pendingFirstSync.local,
+                remote = pendingFirstSync.remote,
+                onChoose = { resolution ->
+                    showManualFirstSyncDialog = false
+                    launchSyncAction {
+                        syncCoordinator.resolveFirstSync(resolution).fold(
+                            onSuccess = { appContext.stringResource(MR.strings.sync_first_sync_completed) },
+                            onFailure = { error ->
+                                val detail = error.message?.takeIf { it.isNotBlank() }
+                                    ?: error::class.simpleName.orEmpty()
+                                appContext.stringResource(MR.strings.sync_failed, detail)
+                            },
+                        )
+                    }
+                },
+                onDismiss = { showManualFirstSyncDialog = false },
+            )
+        }
+
+        if (showVersionHistoryDialog) {
+            CloudVersionHistoryDialog(
+                listVersions = { syncCoordinator.listCloudVersions() },
+                isRestoring = isActionBusy,
+                onDismiss = { showVersionHistoryDialog = false },
+                onRestoreVersion = { versionId, onFinished ->
+                    launchSyncAction {
+                        try {
+                            syncCoordinator.restoreCloudVersion(versionId).fold(
+                                onSuccess = {
+                                    withContext(Dispatchers.Main) { onFinished(true) }
+                                    appContext.stringResource(MR.strings.sync_history_restored)
+                                },
+                                onFailure = { error ->
+                                    withContext(Dispatchers.Main) { onFinished(false) }
+                                    val detail = error.message?.takeIf { it.isNotBlank() }
+                                        ?: error::class.simpleName.orEmpty()
+                                    appContext.stringResource(MR.strings.sync_history_restore_failed, detail)
+                                },
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            withContext(Dispatchers.Main) { onFinished(false) }
+                            val detail = e.message?.takeIf { it.isNotBlank() } ?: e::class.simpleName.orEmpty()
+                            appContext.stringResource(MR.strings.sync_history_restore_failed, detail)
+                        }
+                    }
+                },
+            )
+        }
+
+        if (showDisconnectDialog) {
+            DisconnectCloudSyncDialog(
+                onConfirm = {
+                    showDisconnectDialog = false
+                    launchSyncAction {
+                        disconnectCloudSync(
+                            disconnectOAuth = { googleOAuthClient.disconnect() },
+                            onCoordinatorDisconnected = { syncCoordinator.onDisconnected() },
+                        )
+                        appContext.stringResource(MR.strings.sync_disconnected)
+                    }
+                },
+                onDismiss = { showDisconnectDialog = false },
+            )
+        }
+
+        if (showForcePushDialog) {
+            ForcePushCloudSyncDialog(
+                onConfirm = {
+                    showForcePushDialog = false
+                    launchSyncAction {
+                        syncCoordinator.forcePush().fold(
+                            onSuccess = { appContext.stringResource(MR.strings.sync_force_push_completed) },
+                            onFailure = { error ->
+                                val detail = error.message?.takeIf { it.isNotBlank() }
+                                    ?: error::class.simpleName.orEmpty()
+                                appContext.stringResource(MR.strings.sync_force_push_failed, detail)
+                            },
+                        )
+                    }
+                },
+                onDismiss = { showForcePushDialog = false },
+            )
+        }
+
+        if (showForcePullDialog) {
+            ForcePullCloudSyncDialog(
+                onConfirm = {
+                    showForcePullDialog = false
+                    launchSyncAction {
+                        syncCoordinator.forcePull().fold(
+                            onSuccess = { appContext.stringResource(MR.strings.sync_force_pull_completed) },
+                            onFailure = { error ->
+                                val detail = error.message?.takeIf { it.isNotBlank() }
+                                    ?: error::class.simpleName.orEmpty()
+                                appContext.stringResource(MR.strings.sync_force_pull_failed, detail)
+                            },
+                        )
+                    }
+                },
+                onDismiss = { showForcePullDialog = false },
+            )
+        }
+
+        val items = if (syncState is SyncUiState.Disconnected) {
+            listOf(
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(MR.strings.pref_cloud_sync_connect),
+                    subtitle = if (isCloudSyncConfigured) {
+                        stringResource(MR.strings.pref_cloud_sync_description)
+                    } else {
+                        stringResource(MR.strings.pref_cloud_sync_not_configured)
+                    },
+                    onClick = if (isCloudSyncConfigured && !isSyncBusy) {
+                        { startGoogleSignIn() }
+                    } else {
+                        null
+                    },
+                ),
+            )
+        } else {
+            val accountTitle = connectedEmail.ifBlank {
+                stringResource(MR.strings.pref_cloud_sync_connected_account)
+            }
+            listOf(
+                Preference.PreferenceItem.CustomPreference(
+                    title = accountTitle,
+                ) {
+                    BasePreferenceWidget(
+                        subcomponent = {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = PrefsHorizontalPadding, vertical = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = accountTitle,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+
+                                when (val state = syncState) {
+                                    SyncUiState.Syncing -> {
+                                        Text(
+                                            text = stringResource(MR.strings.sync_status_syncing),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                    }
+
+                                    is SyncUiState.Idle -> {
+                                        val effectiveLastSync = state.lastSyncAtEpochMs.takeIf { it > 0L }
+                                            ?: lastSyncAtEpochMs
+                                        val baseStatus = if (effectiveLastSync > 0L) {
+                                            stringResource(
+                                                MR.strings.sync_status_last_sync,
+                                                formatSyncTimestamp(effectiveLastSync),
+                                            )
+                                        } else {
+                                            stringResource(MR.strings.sync_status_never_synced)
+                                        }
+                                        val statusText = if (state.hasPendingChanges) {
+                                            "$baseStatus · ${stringResource(MR.strings.sync_status_pending_changes)}"
+                                        } else {
+                                            baseStatus
+                                        }
+                                        Text(
+                                            text = statusText,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+
+                                    is SyncUiState.NeedsFirstSyncChoice -> {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.errorContainer,
+                                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Text(
+                                                    text = stringResource(MR.strings.sync_first_sync_banner),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                )
+                                                Button(
+                                                    enabled = !isSyncBusy,
+                                                    onClick = { showManualFirstSyncDialog = true },
+                                                ) {
+                                                    Text(stringResource(MR.strings.sync_first_sync_choose_action))
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    is SyncUiState.Error -> {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.errorContainer,
+                                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Text(
+                                                    text = syncErrorMessage(state.error, state.message),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                )
+                                                if (state.hasPendingChanges) {
+                                                    Text(
+                                                        text = stringResource(
+                                                            MR.strings.sync_status_local_pending_notice,
+                                                        ),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                    )
+                                                }
+                                                if (state.error == SyncError.AUTH_EXPIRED && isCloudSyncConfigured) {
+                                                    Button(
+                                                        enabled = !isSyncBusy,
+                                                        onClick = { startGoogleSignIn() },
+                                                    ) {
+                                                        Text(stringResource(MR.strings.pref_cloud_sync_reconnect))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    SyncUiState.Disconnected -> Unit
+                                }
+                            }
+                        },
+                    )
+                },
+                Preference.PreferenceItem.SwitchPreference(
+                    preference = syncPreferences.autoSyncEnabled(),
+                    title = stringResource(MR.strings.pref_cloud_sync_auto),
+                    subtitle = stringResource(MR.strings.pref_cloud_sync_auto_summary),
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(MR.strings.pref_cloud_sync_now),
+                    onClick = if (!isSyncBusy) {
+                        {
+                            launchSyncAction {
+                                syncCoordinator.syncNow(SyncTrigger.MANUAL).fold(
+                                    onSuccess = {
+                                        if (syncCoordinator.state.value is SyncUiState.Idle) {
+                                            appContext.stringResource(MR.strings.sync_completed)
+                                        } else {
+                                            null
+                                        }
+                                    },
+                                    onFailure = { error ->
+                                        val detail = error.message?.takeIf { it.isNotBlank() }
+                                            ?: error::class.simpleName.orEmpty()
+                                        appContext.stringResource(MR.strings.sync_failed, detail)
+                                    },
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(MR.strings.pref_cloud_sync_restore_version),
+                    onClick = if (!isSyncBusy) {
+                        { showVersionHistoryDialog = true }
+                    } else {
+                        null
+                    },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(MR.strings.pref_cloud_sync_force_push),
+                    subtitle = stringResource(MR.strings.pref_cloud_sync_force_push_summary),
+                    onClick = if (!isSyncBusy) {
+                        { showForcePushDialog = true }
+                    } else {
+                        null
+                    },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(MR.strings.pref_cloud_sync_force_pull),
+                    subtitle = stringResource(MR.strings.pref_cloud_sync_force_pull_summary),
+                    onClick = if (!isSyncBusy) {
+                        { showForcePullDialog = true }
+                    } else {
+                        null
+                    },
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(MR.strings.pref_cloud_sync_disconnect),
+                    onClick = if (!isSyncBusy) {
+                        { showDisconnectDialog = true }
+                    } else {
+                        null
+                    },
+                ),
+            )
+        }
+
+        return Preference.PreferenceGroup(
+            title = stringResource(MR.strings.pref_cloud_sync),
+            preferenceItems = items,
         )
     }
 

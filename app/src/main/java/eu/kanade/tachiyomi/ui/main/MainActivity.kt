@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -80,7 +81,12 @@ import eu.kanade.presentation.components.DownloadedOnlyBannerBackgroundColor
 import eu.kanade.presentation.components.IncognitoModeBannerBackgroundColor
 import eu.kanade.presentation.components.IndexingBannerBackgroundColor
 import eu.kanade.presentation.more.AppMigratingScreen
+import eu.kanade.presentation.more.settings.screen.SettingsDataScreen
 import eu.kanade.presentation.more.settings.screen.browse.ExtensionStoreDeepLinkEvent
+import eu.kanade.presentation.more.settings.screen.data.AndroidSyncBadgeMode
+import eu.kanade.presentation.more.settings.screen.data.AndroidSyncStatusBanner
+import eu.kanade.presentation.more.settings.screen.data.FirstSyncChoiceDialog
+import eu.kanade.presentation.more.settings.screen.data.syncBadgeModeFor
 import eu.kanade.presentation.more.settings.screen.openSettings
 import eu.kanade.tachiyomi.data.download.DownloadCache
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
@@ -91,9 +97,12 @@ import eu.kanade.tachiyomi.ui.home.TopLevelRoute
 import eu.kanade.tachiyomi.util.system.dpToPx
 import eu.kanade.tachiyomi.util.system.isBenchmarkBuildType
 import eu.kanade.tachiyomi.util.system.isNavigationBarNeedsScrim
+import eu.kanade.tachiyomi.util.system.toast
 import eu.kanade.tachiyomi.util.system.updaterEnabled
 import eu.kanade.tachiyomi.util.view.setComposeContent
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -104,9 +113,11 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.app.di.AppGraph
 import mihon.app.di.appGraph
+import mihon.core.metro.AppCoroutineScope
 import mihon.core.metro.metroGraph
 import mihon.core.migration.Migrator
 import mihon.core.navigation.AssistContentManager
@@ -128,6 +139,8 @@ import mihon.core.navigation.appEntries
 import mihon.core.navigation.rememberNavigator
 import mihon.core.navigation.rememberOverlaySheetSceneStrategy
 import mihon.core.navigation.rememberTwoPaneSettingsSceneStrategy
+import mihon.core.sync.SyncCoordinator
+import mihon.core.sync.SyncUiState
 import mihon.data.cache.ChapterCache
 import mihon.domain.database.repository.DatabaseRepository
 import mihon.icons.materialsymbols.MaterialSymbols
@@ -152,6 +165,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.TimeSource
 import kotlin.time.times
+import tachiyomi.core.common.i18n.stringResource as contextStringResource
 
 class MainActivity : BaseActivity() {
 
@@ -172,6 +186,11 @@ class MainActivity : BaseActivity() {
     @Inject private lateinit var getIncognitoState: GetIncognitoState
 
     @Inject private lateinit var extensionManager: ExtensionManager
+
+    @Inject private lateinit var syncCoordinator: SyncCoordinator
+
+    @Inject @AppCoroutineScope
+    private lateinit var appScope: CoroutineScope
 
     // To be checked by splash screen. If true then splash screen will be removed.
     var ready = false
@@ -234,12 +253,28 @@ class MainActivity : BaseActivity() {
             var incognito by remember { mutableStateOf(false) }
             val downloadOnly by preferences.downloadedOnly.collectAsState()
             val indexing by downloadCache.isInitializing.collectAsState()
+            val syncState by syncCoordinator.state.collectAsState()
+            var firstSyncDismissed by remember { mutableStateOf(false) }
+            LaunchedEffect(syncState) {
+                if (syncState !is SyncUiState.NeedsFirstSyncChoice) {
+                    firstSyncDismissed = false
+                }
+            }
+
+            val navigator = rememberNavigator(HomeRoute)
+            val currentRoute = navigator.current
+            val syncBadgeMode = syncBadgeModeFor(syncState)
+            val showSyncBanner = currentRoute != SettingsDataScreen && syncBadgeMode != AndroidSyncBadgeMode.HIDDEN
 
             val isSystemInDarkTheme = isSystemInDarkTheme()
             val statusBarBackgroundColor = when {
                 indexing -> IndexingBannerBackgroundColor
                 downloadOnly -> DownloadedOnlyBannerBackgroundColor
                 incognito -> IncognitoModeBannerBackgroundColor
+                showSyncBanner && syncBadgeMode == AndroidSyncBadgeMode.ERROR ->
+                    MaterialTheme.colorScheme.errorContainer
+                showSyncBanner && syncBadgeMode == AndroidSyncBadgeMode.SYNCING ->
+                    MaterialTheme.colorScheme.surfaceContainerHigh
                 else -> MaterialTheme.colorScheme.surface
             }
             LaunchedEffect(isSystemInDarkTheme, statusBarBackgroundColor) {
@@ -252,7 +287,6 @@ class MainActivity : BaseActivity() {
                 )
             }
 
-            val navigator = rememberNavigator(HomeRoute)
             val twoPaneStrategy = rememberTwoPaneSettingsSceneStrategy<NavKey>()
             val overlaySheetSceneStrategy = rememberOverlaySheetSceneStrategy<NavKey>()
             val resultEventBus = rememberResultEventBus()
@@ -276,22 +310,37 @@ class MainActivity : BaseActivity() {
                     }
                 }
 
-                val currentRoute = navigator.current
                 LaunchedEffect(currentRoute) {
                     (currentRoute as? BrowseSourceRoute)?.sourceId
                         .let(getIncognitoState::subscribe)
                         .collectLatest { incognito = it }
                 }
 
+                val isTabletUi = isTabletUi()
                 val scaffoldInsets = WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal)
+                val hasAppStateBanner = indexing || downloadOnly || incognito
                 Scaffold(
                     topBar = {
-                        AppStateBanners(
-                            downloadedOnlyMode = downloadOnly,
-                            incognitoMode = incognito,
-                            indexing = indexing,
-                            modifier = Modifier.windowInsetsPadding(scaffoldInsets),
-                        )
+                        Column(modifier = Modifier.windowInsetsPadding(scaffoldInsets)) {
+                            AppStateBanners(
+                                downloadedOnlyMode = downloadOnly,
+                                incognitoMode = incognito,
+                                indexing = indexing,
+                            )
+                            if (showSyncBanner) {
+                                AndroidSyncStatusBanner(
+                                    state = syncState,
+                                    onClick = {
+                                        navigator.openSettings(SettingsDataScreen, twoPane = isTabletUi)
+                                    },
+                                    modifier = if (hasAppStateBanner) {
+                                        Modifier
+                                    } else {
+                                        Modifier.windowInsetsPadding(WindowInsets.statusBars)
+                                    },
+                                )
+                            }
+                        }
                     },
                     contentWindowInsets = scaffoldInsets,
                 ) { contentPadding ->
@@ -358,6 +407,48 @@ class MainActivity : BaseActivity() {
                 if (!isBenchmarkBuildType) {
                     if (isLaunch) CheckForUpdates()
                     ShowOnboarding()
+                }
+
+                val firstSyncChoice = syncState as? SyncUiState.NeedsFirstSyncChoice
+                if (firstSyncChoice != null && !firstSyncDismissed) {
+                    val appContext = remember(context) { context.applicationContext }
+                    FirstSyncChoiceDialog(
+                        local = firstSyncChoice.local,
+                        remote = firstSyncChoice.remote,
+                        onChoose = { resolution ->
+                            firstSyncDismissed = true
+                            appScope.launch {
+                                try {
+                                    val result = syncCoordinator.resolveFirstSync(resolution)
+                                    val message = result.fold(
+                                        onSuccess = {
+                                            appContext.contextStringResource(MR.strings.sync_first_sync_completed)
+                                        },
+                                        onFailure = { error ->
+                                            val detail = error.message?.takeIf { it.isNotBlank() }
+                                                ?: error::class.simpleName.orEmpty()
+                                            appContext.contextStringResource(MR.strings.sync_failed, detail)
+                                        },
+                                    )
+                                    withContext(Dispatchers.Main) {
+                                        appContext.toast(message)
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    logcat(LogPriority.ERROR, e) { "First sync resolution failed" }
+                                    val detail = e.message?.takeIf { it.isNotBlank() }
+                                        ?: e::class.simpleName.orEmpty()
+                                    withContext(Dispatchers.Main) {
+                                        appContext.toast(
+                                            appContext.contextStringResource(MR.strings.sync_failed, detail),
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        onDismiss = { firstSyncDismissed = true },
+                    )
                 }
             }
         }
