@@ -31,7 +31,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Dmg, TargetFormat.Deb)
             packageName = "Kybio"
-            packageVersion = "1.0.0"
+            packageVersion = "1.0.1"
             description = "Manga reader"
             vendor = "Kybio"
             licenseFile.set(rootProject.file("LICENSE"))

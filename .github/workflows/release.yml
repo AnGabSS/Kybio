@@ -57,6 +57,7 @@ jobs:
           storePassword: ${{ secrets.KEY_STORE_PASSWORD }}
           keyAlias: ${{ secrets.ALIAS }}
           keyPassword: ${{ secrets.KEY_PASSWORD }}
+          KYBIO_GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.KYBIO_GOOGLE_ANDROID_CLIENT_ID }}
 
       - name: Rename APK
         run: |
@@ -112,6 +113,7 @@ jobs:
           storePassword: ${{ secrets.KEY_STORE_PASSWORD }}
           keyAlias: ${{ secrets.ALIAS }}
           keyPassword: ${{ secrets.KEY_PASSWORD }}
+          KYBIO_GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.KYBIO_GOOGLE_ANDROID_CLIENT_ID }}
 
       - name: Rename APK
         run: |
