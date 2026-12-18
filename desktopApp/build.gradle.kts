@@ -24,6 +24,9 @@ kotlin {
 compose.desktop {
     application {
         mainClass = "mihon.desktop.MainKt"
+        providers.environmentVariable("KYBIO_JPACKAGE_JAVA_HOME").orNull
+            ?.takeIf { it.isNotBlank() }
+            ?.let { javaHome = it }
         // dex2jar-translated Android DEX bytecode omits Java 7+ StackMapTable frames
         // (and R8-obfuscated DEX classes cannot resolve common superclasses during ASM frame computation).
         jvmArgs("-Xverify:none")
