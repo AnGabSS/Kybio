@@ -33,6 +33,13 @@ compose.desktop {
 
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Dmg, TargetFormat.Deb)
+            modules(
+                "java.instrument",
+                "java.net.http",
+                "jdk.httpserver",
+                "jdk.unsupported",
+                "jdk.xml.dom",
+            )
             packageName = "Kybio"
             packageVersion = "1.0.1"
             description = "Manga reader"
