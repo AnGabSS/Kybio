@@ -2,6 +2,7 @@ package eu.kanade.presentation.manga.components
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,7 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import eu.kanade.presentation.kybio.CoverImage
+import eu.kanade.presentation.kybio.MangaBook3D
 import eu.kanade.presentation.kybio.SearchPill
 import eu.kanade.presentation.kybio.TintColors
 import eu.kanade.presentation.kybio.glassPanel
@@ -71,10 +72,12 @@ private val ScreenPadding = 20.dp
 @Composable
 fun KybioMangaHeader(
     manga: Manga,
+    colors: TintColors,
     appBarPadding: Dp,
     onCoverClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val coverInteractionSource = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -82,14 +85,19 @@ fun KybioMangaHeader(
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        CoverImage(
+        MangaBook3D(
+            title = manga.title,
             coverModel = manga,
-            contentDescription = manga.title,
+            tintColors = colors,
+            interactionSource = coverInteractionSource,
             modifier = Modifier
-                .width(132.dp)
+                .width(148.dp)
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(12.dp))
-                .clickable(onClick = onCoverClick),
+                .clickable(
+                    interactionSource = coverInteractionSource,
+                    indication = null,
+                    onClick = onCoverClick,
+                ),
         )
         Column(
             modifier = Modifier.weight(1f),

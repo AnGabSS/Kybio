@@ -38,8 +38,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,11 +45,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.kybio.CoverCard
-import eu.kanade.presentation.kybio.CoverImage
 import eu.kanade.presentation.kybio.CoverPlaceholder
-import eu.kanade.presentation.kybio.CoverShape
 import eu.kanade.presentation.kybio.FavoriteGenresDialog
 import eu.kanade.presentation.kybio.GenreChips
+import eu.kanade.presentation.kybio.MangaBook3D
 import eu.kanade.presentation.kybio.SearchPill
 import eu.kanade.presentation.kybio.TintColors
 import eu.kanade.presentation.kybio.rememberTintColors
@@ -365,16 +362,14 @@ private fun HomeHero(
                 }
             }
 
-            // The tilted cover with a deep shadow gives the spotlight its 3D look, as on desktop.
-            CoverImage(
+            MangaBook3D(
+                title = title,
                 coverModel = coverModel,
-                contentDescription = title,
+                tintColors = colors,
                 modifier = Modifier
-                    .padding(start = 4.dp, end = 8.dp)
-                    .width(130.dp)
-                    .height(195.dp)
-                    .rotate(5f)
-                    .shadow(24.dp, CoverShape),
+                    .padding(start = 4.dp, end = 4.dp)
+                    .width(152.dp)
+                    .height(216.dp),
             )
         }
 

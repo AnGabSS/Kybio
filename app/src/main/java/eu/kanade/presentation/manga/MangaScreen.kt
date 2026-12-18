@@ -388,6 +388,7 @@ private fun MangaScreenSmallImpl(
                     ) {
                         KybioMangaHeader(
                             manga = state.manga,
+                            colors = colors,
                             appBarPadding = topPadding,
                             onCoverClick = onCoverClicked,
                         )
