@@ -41,7 +41,7 @@ compose.desktop {
                 "jdk.xml.dom",
             )
             packageName = "Kybio"
-            packageVersion = "1.0.1"
+            packageVersion = "1.0.2"
             description = "Manga reader"
             vendor = "Kybio"
             licenseFile.set(rootProject.file("LICENSE"))

@@ -64,8 +64,8 @@ android {
     defaultConfig {
         applicationId = "io.github.angabss.kybio"
 
-        versionCode = 40
-        versionName = "0.21.4"
+        versionCode = 41
+        versionName = "0.21.5"
 
         buildConfigField("boolean", "TELEMETRY_INCLUDED", "${Config.includeTelemetry}")
         buildConfigField("boolean", "UPDATER_ENABLED", "${Config.enableUpdater}")
