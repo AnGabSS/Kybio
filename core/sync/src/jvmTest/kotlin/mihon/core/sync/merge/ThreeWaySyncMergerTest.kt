@@ -877,6 +877,62 @@ class ThreeWaySyncMergerTest {
         threeWayOutcome.merged.mangas.single().tracks shouldBe listOf(remoteTrack)
     }
 
+    @Test
+    fun `hiddenFromShelf merges entries on first sync and respects undo and re-hide in 3-way merge`() {
+        val firstSyncLocal = snapshot(
+            deviceId = "local",
+            createdAtEpochMs = 2_000L,
+            sharedPreferences = SyncSharedPreferences(
+                hiddenFromShelf = mapOf("1|/a" to 1_000L, "1|/shared" to 2_000L),
+            ),
+        )
+        val firstSyncRemote = snapshot(
+            deviceId = "remote",
+            createdAtEpochMs = 2_500L,
+            sharedPreferences = SyncSharedPreferences(
+                hiddenFromShelf = mapOf("1|/b" to 1_500L, "1|/shared" to 3_000L),
+            ),
+        )
+        val firstOutcome = merger.merge(null, firstSyncLocal, firstSyncRemote, "local", 4_000L, "1.0.0")
+        firstOutcome.merged.sharedPreferences.hiddenFromShelf shouldBe mapOf(
+            "1|/a" to 1_000L,
+            "1|/b" to 1_500L,
+            "1|/shared" to 3_000L,
+        )
+
+        val base = snapshot(
+            deviceId = "base",
+            createdAtEpochMs = 1_000L,
+            sharedPreferences = SyncSharedPreferences(
+                hiddenFromShelf = mapOf("1|/undo" to 500L, "1|/rehide" to 500L),
+            ),
+        )
+        val local = base.copy(
+            deviceId = "local",
+            createdAtEpochMs = 2_000L,
+            sharedPreferences = SyncSharedPreferences(
+                hiddenFromShelf = mapOf("1|/local-new" to 2_000L, "1|/rehide" to 500L),
+            ),
+        )
+        val remote = base.copy(
+            deviceId = "remote",
+            createdAtEpochMs = 2_500L,
+            sharedPreferences = SyncSharedPreferences(
+                hiddenFromShelf = mapOf(
+                    "1|/undo" to 500L,
+                    "1|/rehide" to 2_500L,
+                    "1|/remote-new" to 2_400L,
+                ),
+            ),
+        )
+        val threeWayOutcome = merger.merge(base, local, remote, "local", 4_000L, "1.0.0")
+        threeWayOutcome.merged.sharedPreferences.hiddenFromShelf shouldBe mapOf(
+            "1|/local-new" to 2_000L,
+            "1|/rehide" to 2_500L,
+            "1|/remote-new" to 2_400L,
+        )
+    }
+
     private fun snapshot(
         deviceId: String = "device",
         createdAtEpochMs: Long = 1_000L,

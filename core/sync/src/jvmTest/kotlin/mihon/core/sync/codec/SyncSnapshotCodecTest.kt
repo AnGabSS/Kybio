@@ -114,6 +114,7 @@ class SyncSnapshotCodecTest {
                 hideHentai = false,
                 hideViolence = true,
                 languagePriority = listOf("pt-BR", "en", "ja"),
+                hiddenFromShelf = mapOf("10|/manga/a" to 1_500L, "20|/manga/b" to 2_500L),
             ),
         )
 

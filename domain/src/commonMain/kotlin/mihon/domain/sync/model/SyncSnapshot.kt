@@ -103,6 +103,7 @@ data class SyncSharedPreferences(
     @ProtoNumber(1) val hideHentai: Boolean = true,
     @ProtoNumber(2) val hideViolence: Boolean = false,
     @ProtoNumber(3) val languagePriority: List<String> = emptyList(),
+    @ProtoNumber(4) val hiddenFromShelf: Map<String, Long> = emptyMap(),
 )
 
 fun SyncSnapshot.isEmpty(): Boolean {

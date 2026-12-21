@@ -26,6 +26,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.zacsweers.metrox.viewmodel.metroViewModel
 import eu.kanade.presentation.kybio.CoverCard
+import eu.kanade.presentation.kybio.CoverMenuAction
 import eu.kanade.presentation.kybio.CoverPlaceholder
 import eu.kanade.presentation.kybio.FavoriteGenresDialog
 import eu.kanade.presentation.kybio.GenreChips
@@ -69,8 +74,14 @@ import mihon.domain.discover.mergeGenres
 import mihon.domain.discover.mergeHomeItems
 import mihon.domain.discover.resolveResumeChapter
 import mihon.domain.discover.seedTitles
+import mihon.domain.discover.shelfKey
 import mihon.domain.discover.topGenres
 import mihon.domain.discover.visibleRecommendations
+import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.Favorite
+import mihon.icons.materialsymbols.rounded.Info
+import mihon.icons.materialsymbols.rounded.Remove
+import mihon.icons.materialsymbols.rounded.Search
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.domain.manga.model.asMangaCover
@@ -104,7 +115,9 @@ fun HomeTab(onBrowse: () -> Unit) {
     val hideHentai by viewModel.hideHentaiPreference.collectAsState()
     val hideViolence by viewModel.hideViolencePreference.collectAsState()
     val favoriteGenres by viewModel.favoriteGenresPreference.collectAsState()
+    val hiddenFromShelf by viewModel.hiddenFromShelfPreference.collectAsState()
     val contentFilter = ContentFilterConfig(hideHentai = hideHentai, hideViolence = hideViolence)
+    val snackbarHostState = remember { SnackbarHostState() }
 
     val covers: Map<Long, MangaCover> = remember(history, library) {
         buildMap {
@@ -112,10 +125,44 @@ fun HomeTab(onBrowse: () -> Unit) {
             history.orEmpty().forEach { put(it.mangaId, it.coverData) }
         }
     }
+    val libraryIds = remember(library) { library.orEmpty().mapTo(HashSet()) { it.id } }
+    val libraryShelfKeys = remember(library) {
+        library.orEmpty().associate { it.id to shelfKey(it.manga.source, it.manga.url) }
+    }
+    val missingHistoryIds = remember(history, libraryShelfKeys) {
+        history.orEmpty()
+            .map { it.mangaId }
+            .filterNot { it in libraryShelfKeys }
+            .toSet()
+    }
+    val historyShelfKeys by produceState(initialValue = emptyMap<Long, String>(), missingHistoryIds) {
+        if (missingHistoryIds.isEmpty()) {
+            value = emptyMap()
+        } else {
+            value = viewModel.getShelfKeys(missingHistoryIds)
+        }
+    }
+    val shelfKeysById = remember(libraryShelfKeys, historyShelfKeys) { libraryShelfKeys + historyShelfKeys }
     val shelf = mergeHomeItems(
-        recentlyRead = history.orEmpty().map { HomeItem(it.mangaId, it.title, it.coverData.url) },
-        library = library.orEmpty().map { HomeItem(it.id, it.manga.title, it.manga.thumbnailUrl) },
+        recentlyRead = history.orEmpty().map {
+            HomeItem(
+                mangaId = it.mangaId,
+                title = it.title,
+                coverUrl = it.coverData.url,
+                shelfKey = shelfKeysById[it.mangaId],
+                lastReadAtEpochMs = it.readAt?.toEpochMilliseconds(),
+            )
+        },
+        library = library.orEmpty().map {
+            HomeItem(
+                mangaId = it.id,
+                title = it.manga.title,
+                coverUrl = it.manga.thumbnailUrl,
+                shelfKey = shelfKeysById[it.id],
+            )
+        },
         limit = SHELF_LIMIT,
+        hiddenFromShelf = hiddenFromShelf,
     )
     var selectedMangaId by rememberSaveable { mutableStateOf<Long?>(null) }
     val selected = shelf.firstOrNull { it.mangaId == selectedMangaId } ?: shelf.firstOrNull()
@@ -135,8 +182,60 @@ fun HomeTab(onBrowse: () -> Unit) {
         LaunchedEffect(seeds) { viewModel.recommendations.load(seeds) }
     }
 
+    val detailsLabel = stringResource(MR.strings.home_action_go_to_details)
+    val addToLibraryLabel = stringResource(MR.strings.add_to_library)
+    val removeFromShelfLabel = stringResource(MR.strings.home_action_remove_from_shelf)
+    val searchSourcesLabel = stringResource(MR.strings.home_action_search_sources)
+    val removedFromShelfMessage = stringResource(MR.strings.home_removed_from_shelf)
+    val addedToLibraryMessage = stringResource(MR.strings.home_added_to_library)
+    val undoLabel = stringResource(MR.strings.home_action_undo)
+
     fun openManga(mangaId: Long) = navigator.push(MangaRoute(mangaId))
     fun globalSearch(query: String) = navigator.push(GlobalSearchRoute(query))
+    fun showUndoRemoval(key: String, previousHiddenAt: Long?) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = removedFromShelfMessage,
+                actionLabel = undoLabel,
+                duration = SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                viewModel.restoreToShelf(key, previousHiddenAt)
+            }
+        }
+    }
+    fun removeFromShelf(item: HomeItem) {
+        val key = item.shelfKey ?: return
+        val previous = viewModel.hideFromShelf(key)
+        showUndoRemoval(key, previous)
+    }
+    fun addShelfItemToLibrary(mangaId: Long) {
+        scope.launch {
+            try {
+                viewModel.addToLibrary(mangaId)
+                context.toast(addedToLibraryMessage)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val reason = e.message ?: e::class.simpleName.orEmpty()
+                context.toast(context.contextStringResource(MR.strings.home_open_failed, reason))
+            }
+        }
+    }
+    fun addRecommendationToLibrary(target: RecommendationTarget.Source) {
+        scope.launch {
+            try {
+                viewModel.addSourceMangaToLibrary(target.sourceId, target.manga)
+                context.toast(addedToLibraryMessage)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val reason = e.message ?: e::class.simpleName.orEmpty()
+                context.toast(context.contextStringResource(MR.strings.home_open_failed, reason))
+            }
+        }
+    }
     fun openRecommendation(target: RecommendationTarget) {
         when (target) {
             is RecommendationTarget.Search -> globalSearch(target.query)
@@ -162,86 +261,148 @@ fun HomeTab(onBrowse: () -> Unit) {
         )
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .tintedBackground(colors.tint)
-            .verticalScroll(rememberScrollState())
-            .statusBarsPadding()
-            .padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp),
-    ) {
-        HomeTopBar(onSearch = ::globalSearch)
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .tintedBackground(colors.tint)
+                .verticalScroll(rememberScrollState())
+                .statusBarsPadding()
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
+            HomeTopBar(onSearch = ::globalSearch)
 
-        val isLoaded = history != null && library != null
-        if (selected == null) {
-            if (isLoaded) EmptyHome(onBrowse)
-            return@Column
-        }
+            val isLoaded = history != null && library != null
+            if (selected == null) {
+                if (isLoaded) EmptyHome(onBrowse)
+                return@Column
+            }
 
-        val heroHistory = history.orEmpty().firstOrNull { it.mangaId == selected.mangaId }
-        val chapters by produceState(initialValue = emptyList<Chapter>(), selected.mangaId) {
-            value = emptyList()
-            viewModel.chapters(selected.mangaId).collect { value = it }
-        }
-        HomeHero(
-            title = selected.title,
-            coverModel = covers[selected.mangaId],
-            chapters = chapters,
-            lastReadChapterId = heroHistory?.chapterId,
-            colors = colors,
-            onOpenManga = { openManga(selected.mangaId) },
-            onOpenChapter = { chapterId ->
-                context.startActivity(ReaderActivity.newIntent(context, selected.mangaId, chapterId))
-            },
-        )
+            val heroHistory = history.orEmpty().firstOrNull { it.mangaId == selected.mangaId }
+            val chapters by produceState(initialValue = emptyList<Chapter>(), selected.mangaId) {
+                value = emptyList()
+                viewModel.chapters(selected.mangaId).collect { value = it }
+            }
+            HomeHero(
+                title = selected.title,
+                coverModel = covers[selected.mangaId],
+                chapters = chapters,
+                lastReadChapterId = heroHistory?.chapterId,
+                colors = colors,
+                onOpenManga = { openManga(selected.mangaId) },
+                onOpenChapter = { chapterId ->
+                    context.startActivity(ReaderActivity.newIntent(context, selected.mangaId, chapterId))
+                },
+            )
 
-        CoverShelf(title = stringResource(MR.strings.home_shelf)) {
-            items(shelf, key = { it.mangaId }) { item ->
-                val isSelected = item.mangaId == selected.mangaId
-                CoverCard(
-                    title = item.title,
-                    coverModel = covers[item.mangaId],
-                    highlight = colors.accent.takeIf { isSelected },
-                    // A second tap on the highlighted cover opens it.
-                    onClick = { if (isSelected) openManga(item.mangaId) else selectedMangaId = item.mangaId },
-                    modifier = Modifier.width(COVER_WIDTH),
+            CoverShelf(title = stringResource(MR.strings.home_shelf)) {
+                items(shelf, key = { it.mangaId }) { item ->
+                    val isSelected = item.mangaId == selected.mangaId
+                    val isInLibrary = item.mangaId in libraryIds
+                    val menuActions = buildList {
+                        add(
+                            CoverMenuAction(
+                                label = detailsLabel,
+                                icon = MaterialSymbols.Rounded.Info,
+                                onClick = { openManga(item.mangaId) },
+                            ),
+                        )
+                        if (!isInLibrary) {
+                            add(
+                                CoverMenuAction(
+                                    label = addToLibraryLabel,
+                                    icon = MaterialSymbols.Rounded.Favorite,
+                                    onClick = { addShelfItemToLibrary(item.mangaId) },
+                                ),
+                            )
+                        }
+                        if (item.shelfKey != null) {
+                            add(
+                                CoverMenuAction(
+                                    label = removeFromShelfLabel,
+                                    icon = MaterialSymbols.Rounded.Remove,
+                                    destructive = true,
+                                    onClick = { removeFromShelf(item) },
+                                ),
+                            )
+                        }
+                    }
+                    CoverCard(
+                        title = item.title,
+                        coverModel = covers[item.mangaId],
+                        highlight = colors.accent.takeIf { isSelected },
+                        // A second tap on the highlighted cover opens it.
+                        onClick = { if (isSelected) openManga(item.mangaId) else selectedMangaId = item.mangaId },
+                        contextMenuActions = menuActions,
+                        modifier = Modifier.width(COVER_WIDTH),
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.padding(horizontal = SCREEN_PADDING),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(text = stringResource(MR.strings.home_explore_genres), style = MaterialTheme.typography.titleLarge)
+                GenreChips(
+                    genres = mergeGenres(favoriteGenres, libraryGenres, GENRE_CHIPS),
+                    favorites = favoriteGenres,
+                    onOpenGenre = ::globalSearch,
+                    onEditFavorites = { isEditingFavorites = true },
                 )
             }
-        }
 
-        Column(
-            modifier = Modifier.padding(horizontal = SCREEN_PADDING),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(text = stringResource(MR.strings.home_explore_genres), style = MaterialTheme.typography.titleLarge)
-            GenreChips(
-                genres = mergeGenres(favoriteGenres, libraryGenres, GENRE_CHIPS),
-                favorites = favoriteGenres,
-                onOpenGenre = ::globalSearch,
-                onEditFavorites = { isEditingFavorites = true },
-            )
-        }
+            recommendationRows.forEach { row ->
+                val visibleItems = row.items?.let { visibleRecommendations(it, libraryManga, contentFilter) }
+                if (visibleItems?.isEmpty() == true) return@forEach
 
-        recommendationRows.forEach { row ->
-            val visibleItems = row.items?.let { visibleRecommendations(it, libraryManga, contentFilter) }
-            if (visibleItems?.isEmpty() == true) return@forEach
+                CoverShelf(title = row.reason.title()) {
+                    if (visibleItems == null) {
+                        items(PLACEHOLDER_COUNT) { CoverPlaceholder(Modifier.width(COVER_WIDTH)) }
+                    } else {
+                        items(visibleItems, key = { it.title }) { item ->
+                            val menuActions = when (val target = item.target) {
+                                is RecommendationTarget.Source -> listOf(
+                                    CoverMenuAction(
+                                        label = detailsLabel,
+                                        icon = MaterialSymbols.Rounded.Info,
+                                        onClick = { openRecommendation(target) },
+                                    ),
+                                    CoverMenuAction(
+                                        label = addToLibraryLabel,
+                                        icon = MaterialSymbols.Rounded.Favorite,
+                                        onClick = { addRecommendationToLibrary(target) },
+                                    ),
+                                )
 
-            CoverShelf(title = row.reason.title()) {
-                if (visibleItems == null) {
-                    items(PLACEHOLDER_COUNT) { CoverPlaceholder(Modifier.width(COVER_WIDTH)) }
-                } else {
-                    items(visibleItems, key = { it.title }) { item ->
-                        CoverCard(
-                            title = item.title,
-                            coverModel = item.coverUrl?.takeIf { it.isNotBlank() },
-                            onClick = { openRecommendation(item.target) },
-                            modifier = Modifier.width(COVER_WIDTH),
-                        )
+                                is RecommendationTarget.Search -> listOf(
+                                    CoverMenuAction(
+                                        label = searchSourcesLabel,
+                                        icon = MaterialSymbols.Rounded.Search,
+                                        onClick = { openRecommendation(target) },
+                                    ),
+                                )
+                            }
+                            CoverCard(
+                                title = item.title,
+                                coverModel = item.coverUrl?.takeIf { it.isNotBlank() },
+                                onClick = { openRecommendation(item.target) },
+                                contextMenuActions = menuActions,
+                                modifier = Modifier.width(COVER_WIDTH),
+                            )
+                        }
                     }
                 }
             }
         }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        )
     }
 }
 

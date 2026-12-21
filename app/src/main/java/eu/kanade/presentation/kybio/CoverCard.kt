@@ -4,7 +4,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -45,11 +47,14 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -405,6 +410,13 @@ fun MangaBook3D(
     }
 }
 
+data class CoverMenuAction(
+    val label: String,
+    val onClick: () -> Unit,
+    val icon: ImageVector? = null,
+    val destructive: Boolean = false,
+)
+
 /** A 3D manga volume cover with its title below. */
 @Composable
 fun CoverCard(
@@ -415,35 +427,78 @@ fun CoverCard(
     highlight: Color? = null,
     badge: String? = null,
     titleAlign: TextAlign = TextAlign.Start,
+    contextMenuActions: List<CoverMenuAction> = emptyList(),
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val haptics = LocalHapticFeedback.current
+    var menuExpanded by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = modifier
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .padding(4.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        MangaBook3D(
-            title = title,
-            coverModel = coverModel,
-            highlight = highlight,
-            badge = badge,
-            interactionSource = interactionSource,
+    Box(modifier = modifier) {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(2f / 3f),
-        )
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick,
+                    onLongClick = if (contextMenuActions.isNotEmpty()) {
+                        {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            menuExpanded = true
+                        }
+                    } else {
+                        null
+                    },
+                )
+                .padding(4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            MangaBook3D(
+                title = title,
+                coverModel = coverModel,
+                highlight = highlight,
+                badge = badge,
+                interactionSource = interactionSource,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(2f / 3f),
+            )
 
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            textAlign = titleAlign,
-            maxLines = 2,
-            minLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth(),
-        )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                textAlign = titleAlign,
+                maxLines = 2,
+                minLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        if (contextMenuActions.isNotEmpty()) {
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+            ) {
+                contextMenuActions.forEach { action ->
+                    val contentColor = if (action.destructive) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                    DropdownMenuItem(
+                        text = { Text(text = action.label, color = contentColor) },
+                        leadingIcon = action.icon?.let { icon ->
+                            { Icon(imageVector = icon, contentDescription = null, tint = contentColor) }
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            action.onClick()
+                        },
+                    )
+                }
+            }
+        }
     }
 }
 

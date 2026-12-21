@@ -69,4 +69,53 @@ class HomeFeedTest {
     fun `has nothing to resume without chapters`() {
         resolveResumeChapter(emptyList(), lastOpenedId = 7L) shouldBe null
     }
+
+    @Test
+    fun `hides library-only items removed from shelf without consuming the limit`() {
+        val feed = mergeHomeItems(
+            recentlyRead = emptyList(),
+            library = listOf(
+                HomeItem(1, "Manga 1", null, shelfKey = shelfKey(10L, "/m/1")),
+                HomeItem(2, "Manga 2", null, shelfKey = shelfKey(10L, "/m/2")),
+                HomeItem(3, "Manga 3", null, shelfKey = shelfKey(10L, "/m/3")),
+            ),
+            limit = 2,
+            hiddenFromShelf = mapOf(shelfKey(10L, "/m/1") to 1_000L),
+        )
+
+        feed.map { it.mangaId } shouldBe listOf(2L, 3L)
+    }
+
+    @Test
+    fun `keeps read items hidden until read again after hiddenAt`() {
+        val keyStillHidden = shelfKey(10L, "/m/1")
+        val keyReadAgain = shelfKey(10L, "/m/2")
+        val feed = mergeHomeItems(
+            recentlyRead = listOf(
+                HomeItem(1, "Still hidden", null, shelfKey = keyStillHidden, lastReadAtEpochMs = 1_000L),
+                HomeItem(2, "Read again", null, shelfKey = keyReadAgain, lastReadAtEpochMs = 2_000L),
+            ),
+            library = emptyList(),
+            limit = 10,
+            hiddenFromShelf = mapOf(
+                keyStillHidden to 1_000L,
+                keyReadAgain to 1_500L,
+            ),
+        )
+
+        feed.map { it.mangaId } shouldBe listOf(2L)
+    }
+
+    @Test
+    fun `serializes and restores hiddenFromShelf preference entries`() {
+        val key = shelfKey(42L, "/manga/a|b/c")
+        val expected = mapOf(
+            key to 123_456L,
+            shelfKey(7L, "/other") to 999L,
+        )
+
+        val saved = serializeHiddenFromShelf(expected)
+
+        deserializeHiddenFromShelf(saved) shouldBe expected
+    }
 }

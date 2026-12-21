@@ -187,10 +187,12 @@ class ThreeWaySyncMerger {
                     local.hideViolence
                 }
             val languagePriority = (local.languagePriority + remote.languagePriority).distinct()
+            val hiddenFromShelf = mergeHiddenFromShelfFirstSync(local.hiddenFromShelf, remote.hiddenFromShelf)
             return SyncSharedPreferences(
                 hideHentai = hideHentai,
                 hideViolence = hideViolence,
                 languagePriority = languagePriority,
+                hiddenFromShelf = hiddenFromShelf,
             )
         }
 
@@ -203,7 +205,61 @@ class ThreeWaySyncMerger {
                 remote.languagePriority,
                 remoteIsNewer,
             ),
+            hiddenFromShelf = mergeHiddenFromShelf(
+                base.hiddenFromShelf,
+                local.hiddenFromShelf,
+                remote.hiddenFromShelf,
+            ),
         )
+    }
+
+    private fun mergeHiddenFromShelfFirstSync(
+        local: Map<String, Long>,
+        remote: Map<String, Long>,
+    ): Map<String, Long> {
+        val merged = LinkedHashMap<String, Long>()
+        for (key in local.keys + remote.keys) {
+            val localValue = local[key]
+            val remoteValue = remote[key]
+            merged[key] = when {
+                localValue == null -> remoteValue ?: continue
+                remoteValue == null -> localValue
+                else -> maxOf(localValue, remoteValue)
+            }
+        }
+        return merged
+    }
+
+    private fun mergeHiddenFromShelf(
+        base: Map<String, Long>,
+        local: Map<String, Long>,
+        remote: Map<String, Long>,
+    ): Map<String, Long> {
+        val merged = LinkedHashMap<String, Long>()
+        val allKeys = linkedSetOf<String>().apply {
+            addAll(base.keys)
+            addAll(local.keys)
+            addAll(remote.keys)
+        }
+        for (key in allKeys) {
+            val baseValue = base[key]
+            val localValue = local[key]
+            val remoteValue = remote[key]
+            val resolved = when {
+                localValue == remoteValue -> localValue
+                localValue == baseValue -> remoteValue
+                remoteValue == baseValue -> localValue
+                localValue != null && remoteValue != null -> maxOf(localValue, remoteValue)
+                // Prefer a newer hide over a concurrent undo; otherwise let the undo win.
+                localValue != null && (baseValue == null || localValue > baseValue) -> localValue
+                remoteValue != null && (baseValue == null || remoteValue > baseValue) -> remoteValue
+                else -> null
+            }
+            if (resolved != null) {
+                merged[key] = resolved
+            }
+        }
+        return merged
     }
 
     private fun mergeMangas(
@@ -757,6 +813,9 @@ class ThreeWaySyncMerger {
         extensionStores = extensionStores.sortedBy { it.indexUrl },
         sharedPreferences = sharedPreferences.copy(
             languagePriority = sharedPreferences.languagePriority.distinct(),
+            hiddenFromShelf = sharedPreferences.hiddenFromShelf.entries
+                .sortedBy { it.key }
+                .associateTo(LinkedHashMap()) { it.key to it.value },
         ),
     )
 

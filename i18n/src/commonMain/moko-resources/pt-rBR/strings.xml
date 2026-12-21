@@ -887,6 +887,12 @@
     <string name="home_action_continue">Continuar lendo</string>
     <string name="home_action_start">Começar a ler</string>
     <string name="home_action_details">Ver detalhes</string>
+    <string name="home_action_go_to_details">Ir para detalhes</string>
+    <string name="home_action_remove_from_shelf">Remover da estante</string>
+    <string name="home_action_search_sources">Buscar nas fontes</string>
+    <string name="home_removed_from_shelf">Removido da estante</string>
+    <string name="home_added_to_library">Adicionado à biblioteca</string>
+    <string name="home_action_undo">Desfazer</string>
     <string name="home_page_number">página %1$d</string>
     <string name="home_all_read">tudo lido</string>
     <string name="home_shelf">Na sua estante</string>

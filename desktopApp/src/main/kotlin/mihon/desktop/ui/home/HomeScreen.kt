@@ -32,6 +32,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalIconButton
@@ -60,9 +64,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import mihon.desktop.DesktopAppContainer
 import mihon.desktop.ui.components.CoverCard
+import mihon.desktop.ui.components.CoverMenuAction
 import mihon.desktop.ui.components.MangaBook3D
 import mihon.desktop.ui.components.TintColors
 import mihon.desktop.ui.components.rememberTintColors
@@ -79,6 +86,7 @@ import mihon.domain.discover.RecommendationReason
 import mihon.domain.discover.RecommendationSeeds
 import mihon.domain.discover.RecommendationTarget
 import mihon.domain.discover.favoriteGenresPreference
+import mihon.domain.discover.hiddenFromShelfPreference
 import mihon.domain.discover.hideHentaiPreference
 import mihon.domain.discover.hideViolencePreference
 import mihon.domain.discover.languagePriorityPreference
@@ -86,11 +94,14 @@ import mihon.domain.discover.mergeGenres
 import mihon.domain.discover.mergeHomeItems
 import mihon.domain.discover.resolveResumeChapter
 import mihon.domain.discover.seedTitles
+import mihon.domain.discover.shelfKey
 import mihon.domain.discover.topGenres
 import mihon.domain.discover.visibleRecommendations
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.history.model.HistoryWithRelations
 import tachiyomi.domain.library.model.LibraryManga
+import tachiyomi.domain.manga.model.MangaUpdate
+import kotlin.time.Clock
 
 private const val SHELF_LIMIT = 30
 private const val RECENT_SEEDS = 2
@@ -114,6 +125,7 @@ fun HomeScreen(
     onGlobalSearch: (String) -> Unit,
     onOpenGenre: (String) -> Unit,
     onShowMessage: (String) -> Unit,
+    onShowUndoMessage: (message: String, onUndo: () -> Unit) -> Unit,
     recommendations: HomeRecommendationsState,
     topBar: @Composable () -> Unit,
 ) {
@@ -124,10 +136,60 @@ fun HomeScreen(
 
     val recommendationRows by recommendations.rows.collectAsState()
 
+    val hiddenFromShelfPref = remember(container) { hiddenFromShelfPreference(container.preferenceStore) }
+    val hiddenFromShelf by hiddenFromShelfPref.changes().collectAsState(initial = hiddenFromShelfPref.get())
+    val libraryIds = remember(library) { library.orEmpty().mapTo(HashSet()) { it.id } }
+    val libraryShelfKeys = remember(library) {
+        library.orEmpty().associate { it.id to shelfKey(it.manga.source, it.manga.url) }
+    }
+    val missingHistoryIds = remember(history, libraryShelfKeys) {
+        history.orEmpty()
+            .map { it.mangaId }
+            .filterNot { it in libraryShelfKeys }
+            .toSet()
+    }
+    val historyShelfKeys by produceState(initialValue = emptyMap<Long, String>(), container, missingHistoryIds) {
+        value = if (missingHistoryIds.isEmpty()) {
+            emptyMap()
+        } else {
+            withContext(Dispatchers.IO) {
+                buildMap {
+                    for (mangaId in missingHistoryIds) {
+                        try {
+                            val manga = container.mangaRepository.getMangaById(mangaId)
+                            put(mangaId, shelfKey(manga.source, manga.url))
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // Leave unresolved so a deleted or missing entry simply stays visible.
+                        }
+                    }
+                }
+            }
+        }
+    }
+    val shelfKeysById = remember(libraryShelfKeys, historyShelfKeys) { libraryShelfKeys + historyShelfKeys }
+
     val shelf = mergeHomeItems(
-        recentlyRead = history.orEmpty().map { HomeItem(it.mangaId, it.title, it.coverData.url) },
-        library = library.orEmpty().map { HomeItem(it.id, it.manga.title, it.manga.thumbnailUrl) },
+        recentlyRead = history.orEmpty().map {
+            HomeItem(
+                mangaId = it.mangaId,
+                title = it.title,
+                coverUrl = it.coverData.url,
+                shelfKey = shelfKeysById[it.mangaId],
+                lastReadAtEpochMs = it.readAt?.toEpochMilliseconds(),
+            )
+        },
+        library = library.orEmpty().map {
+            HomeItem(
+                mangaId = it.id,
+                title = it.manga.title,
+                coverUrl = it.manga.thumbnailUrl,
+                shelfKey = shelfKeysById[it.id],
+            )
+        },
         limit = SHELF_LIMIT,
+        hiddenFromShelf = hiddenFromShelf,
     )
     val selected = shelf.firstOrNull { it.mangaId == selectedMangaId } ?: shelf.firstOrNull()
     val colors = rememberTintColors(selected?.coverUrl)
@@ -158,6 +220,64 @@ fun HomeScreen(
     }
 
     val scope = rememberCoroutineScope()
+    fun restoreToShelf(key: String, previousHiddenAt: Long?) {
+        val current = hiddenFromShelfPref.get()
+        val updated = if (previousHiddenAt == null) {
+            current - key
+        } else {
+            current + (key to previousHiddenAt)
+        }
+        hiddenFromShelfPref.set(updated)
+        container.syncCoordinator.markLocalDirty()
+    }
+    fun removeFromShelf(item: HomeItem) {
+        val key = item.shelfKey ?: return
+        val current = hiddenFromShelfPref.get()
+        val previous = current[key]
+        val now = Clock.System.now().toEpochMilliseconds()
+        hiddenFromShelfPref.set(current + (key to now))
+        container.syncCoordinator.markLocalDirty()
+        onShowUndoMessage("Removido da estante") {
+            restoreToShelf(key, previous)
+        }
+    }
+    fun addShelfItemToLibrary(mangaId: Long) {
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    container.mangaRepository.update(
+                        MangaUpdate(mangaId) { favoriteAt = Clock.System.now() },
+                    )
+                }
+                container.syncCoordinator.markLocalDirty()
+                onShowMessage("Adicionado à biblioteca")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onShowMessage("Erro ao adicionar mangá: ${e.message ?: e::class.simpleName}")
+            }
+        }
+    }
+    fun addRecommendationToLibrary(target: RecommendationTarget.Source) {
+        scope.launch {
+            try {
+                val saved = saveNetworkManga(container, target.sourceId, target.manga)
+                if (!saved.favorite) {
+                    withContext(Dispatchers.IO) {
+                        container.mangaRepository.update(
+                            MangaUpdate(saved.id) { favoriteAt = Clock.System.now() },
+                        )
+                    }
+                    container.syncCoordinator.markLocalDirty()
+                }
+                onShowMessage("Adicionado à biblioteca")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onShowMessage("Erro ao adicionar mangá: ${e.message ?: e::class.simpleName}")
+            }
+        }
+    }
     fun openRecommendation(target: RecommendationTarget) {
         when (target) {
             is RecommendationTarget.Search -> onGlobalSearch(target.query)
@@ -214,6 +334,35 @@ fun HomeScreen(
             CoverShelf(title = "Na sua estante") { cardWidth ->
                 items(shelf, key = { it.mangaId }) { item ->
                     val isSelected = item.mangaId == selected.mangaId
+                    val isInLibrary = item.mangaId in libraryIds
+                    val menuActions = buildList {
+                        add(
+                            CoverMenuAction(
+                                label = "Ir para detalhes",
+                                icon = Icons.Default.Info,
+                                onClick = { onOpenManga(item.mangaId) },
+                            ),
+                        )
+                        if (!isInLibrary) {
+                            add(
+                                CoverMenuAction(
+                                    label = "Adicionar à biblioteca",
+                                    icon = Icons.Default.Favorite,
+                                    onClick = { addShelfItemToLibrary(item.mangaId) },
+                                ),
+                            )
+                        }
+                        if (item.shelfKey != null) {
+                            add(
+                                CoverMenuAction(
+                                    label = "Remover da estante",
+                                    icon = Icons.Default.Remove,
+                                    destructive = true,
+                                    onClick = { removeFromShelf(item) },
+                                ),
+                            )
+                        }
+                    }
                     CoverCard(
                         title = item.title,
                         coverUrl = item.coverUrl,
@@ -223,6 +372,7 @@ fun HomeScreen(
                             if (isSelected) onOpenManga(item.mangaId) else onSelectManga(item.mangaId)
                         },
                         titleScale = COVER_TEXT_SCALE,
+                        contextMenuActions = menuActions,
                         modifier = Modifier.width(cardWidth),
                     )
                 }
@@ -249,12 +399,35 @@ fun HomeScreen(
                         items(PLACEHOLDER_COUNT) { CoverPlaceholder(width = cardWidth) }
                     } else {
                         items(visibleItems, key = { it.title }) { item ->
+                            val menuActions = when (val target = item.target) {
+                                is RecommendationTarget.Source -> listOf(
+                                    CoverMenuAction(
+                                        label = "Ir para detalhes",
+                                        icon = Icons.Default.Info,
+                                        onClick = { openRecommendation(target) },
+                                    ),
+                                    CoverMenuAction(
+                                        label = "Adicionar à biblioteca",
+                                        icon = Icons.Default.Favorite,
+                                        onClick = { addRecommendationToLibrary(target) },
+                                    ),
+                                )
+
+                                is RecommendationTarget.Search -> listOf(
+                                    CoverMenuAction(
+                                        label = "Buscar nas fontes",
+                                        icon = Icons.Default.Search,
+                                        onClick = { openRecommendation(target) },
+                                    ),
+                                )
+                            }
                             CoverCard(
                                 title = item.title,
                                 coverUrl = item.coverUrl,
                                 onClick = { openRecommendation(item.target) },
                                 titleScale = COVER_TEXT_SCALE,
                                 titleAlign = TextAlign.Center,
+                                contextMenuActions = menuActions,
                                 modifier = Modifier.width(cardWidth),
                             )
                         }

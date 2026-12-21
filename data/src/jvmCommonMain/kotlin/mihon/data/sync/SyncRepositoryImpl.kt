@@ -12,6 +12,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.JsonObject
 import mihon.core.common.extensions.EMPTY
+import mihon.domain.discover.hiddenFromShelfPreference
 import mihon.domain.discover.hideHentaiPreference
 import mihon.domain.discover.hideViolencePreference
 import mihon.domain.discover.languagePriorityPreference
@@ -128,6 +129,7 @@ class SyncRepositoryImpl(
             hideHentai = hideHentaiPreference(preferenceStore).get(),
             hideViolence = hideViolencePreference(preferenceStore).get(),
             languagePriority = languagePriorityPreference(preferenceStore).get(),
+            hiddenFromShelf = hiddenFromShelfPreference(preferenceStore).get(),
         )
 
         return SyncSnapshot(
@@ -164,6 +166,7 @@ class SyncRepositoryImpl(
         hideHentaiPreference(preferenceStore).set(snapshot.sharedPreferences.hideHentai)
         hideViolencePreference(preferenceStore).set(snapshot.sharedPreferences.hideViolence)
         languagePriorityPreference(preferenceStore).set(snapshot.sharedPreferences.languagePriority)
+        hiddenFromShelfPreference(preferenceStore).set(snapshot.sharedPreferences.hiddenFromShelf)
     }
 
     private suspend fun exportMangaChunk(mangas: List<Manga>): List<SyncManga> {

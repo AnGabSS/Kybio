@@ -11,6 +11,9 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - `Other` - for technical stuff.
 
 ## [Unreleased]
+### Added
+- Add quick actions to home covers (view details, remove from shelf with undo, add to library and search in sources) and sync hidden shelf items across devices
+
 ### Changed
 - Simplify first-time setup to a single folder selection screen and remove the onboarding guide option from Advanced settings
 - Keep only the Kybio theme, with light, dark, system and pure black modes

@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Book
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -47,10 +49,15 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -59,6 +66,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -378,6 +386,13 @@ fun MangaBook3D(
     }
 }
 
+data class CoverMenuAction(
+    val label: String,
+    val onClick: () -> Unit,
+    val icon: ImageVector? = null,
+    val destructive: Boolean = false,
+)
+
 /** A 3D manga volume cover with its title below. */
 @Composable
 fun CoverCard(
@@ -389,8 +404,15 @@ fun CoverCard(
     badge: String? = null,
     titleScale: Float = 1f,
     titleAlign: TextAlign = TextAlign.Start,
+    contextMenuActions: List<CoverMenuAction> = emptyList(),
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val density = LocalDensity.current
+    var cardSize by remember { mutableStateOf(IntSize.Zero) }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var menuClickOffset by remember { mutableStateOf(Offset.Zero) }
+    val hasContextMenu = contextMenuActions.isNotEmpty()
+
     val baseTitleStyle = MaterialTheme.typography.titleSmall
     val titleStyle = if (titleScale == 1f) {
         baseTitleStyle
@@ -401,32 +423,99 @@ fun CoverCard(
         )
     }
 
-    Column(
+    val contextMenuModifier = if (hasContextMenu) {
+        Modifier.pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Main)
+                    if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                        val pressChange = event.changes.firstOrNull() ?: continue
+                        val openAt = pressChange.position
+                        pressChange.consume()
+                        var released = false
+                        while (!released) {
+                            val next = awaitPointerEvent(PointerEventPass.Main)
+                            next.changes.forEach { it.consume() }
+                            if (next.type == PointerEventType.Release || !next.buttons.isSecondaryPressed) {
+                                released = true
+                                menuClickOffset = openAt
+                                menuExpanded = true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
+
+    Box(
         modifier = modifier
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .padding(4.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .onSizeChanged { cardSize = it }
+            .then(contextMenuModifier),
     ) {
-        MangaBook3D(
-            title = title,
-            coverUrl = coverUrl,
-            highlight = highlight,
-            badge = badge,
-            interactionSource = interactionSource,
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(2f / 3f),
-        )
+                .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+                .padding(4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            MangaBook3D(
+                title = title,
+                coverUrl = coverUrl,
+                highlight = highlight,
+                badge = badge,
+                interactionSource = interactionSource,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(2f / 3f),
+            )
 
-        Text(
-            text = title,
-            style = titleStyle,
-            textAlign = titleAlign,
-            maxLines = 2,
-            minLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth(),
-        )
+            Text(
+                text = title,
+                style = titleStyle,
+                textAlign = titleAlign,
+                maxLines = 2,
+                minLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        if (hasContextMenu) {
+            val menuOffset = with(density) {
+                // DropdownMenu anchors at the bottom-left of its parent Box by default.
+                DpOffset(
+                    x = menuClickOffset.x.toDp(),
+                    y = (menuClickOffset.y - cardSize.height).toDp(),
+                )
+            }
+            DropdownMenu(
+                expanded = menuExpanded,
+                offset = menuOffset,
+                onDismissRequest = { menuExpanded = false },
+            ) {
+                contextMenuActions.forEach { action ->
+                    val contentColor = if (action.destructive) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                    DropdownMenuItem(
+                        text = { Text(text = action.label, color = contentColor) },
+                        leadingIcon = action.icon?.let { icon ->
+                            { Icon(imageVector = icon, contentDescription = null, tint = contentColor) }
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            action.onClick()
+                        },
+                    )
+                }
+            }
+        }
     }
 }
 

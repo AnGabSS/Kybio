@@ -1068,6 +1068,12 @@
     <string name="home_action_continue">Continue reading</string>
     <string name="home_action_start">Start reading</string>
     <string name="home_action_details">View details</string>
+    <string name="home_action_go_to_details">Go to details</string>
+    <string name="home_action_remove_from_shelf">Remove from shelf</string>
+    <string name="home_action_search_sources">Search in sources</string>
+    <string name="home_removed_from_shelf">Removed from shelf</string>
+    <string name="home_added_to_library">Added to library</string>
+    <string name="home_action_undo">Undo</string>
     <string name="home_page_number">page %1$d</string>
     <string name="home_all_read">all read</string>
     <string name="home_shelf">On your shelf</string>
