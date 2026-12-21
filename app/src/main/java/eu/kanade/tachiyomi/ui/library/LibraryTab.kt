@@ -26,7 +26,6 @@ import eu.kanade.presentation.library.LibrarySettingsDialog
 import eu.kanade.presentation.library.components.LibraryContent
 import eu.kanade.presentation.library.components.LibraryToolbar
 import eu.kanade.presentation.manga.components.LibraryBottomActionMenu
-import eu.kanade.presentation.more.onboarding.GETTING_STARTED_URL
 import eu.kanade.tachiyomi.data.library.LibraryUpdateWorker
 import eu.kanade.tachiyomi.ui.home.ShowBottomNavEvent
 import eu.kanade.tachiyomi.ui.home.TopLevelRoute
@@ -146,7 +145,7 @@ fun LibraryTab() {
                         EmptyScreenAction(
                             stringRes = MR.strings.getting_started_guide,
                             icon = MaterialSymbols.AutoMirroredRounded.Help,
-                            onClick = { handler.openUri(GETTING_STARTED_URL) },
+                            onClick = { handler.openUri("https://github.com/AnGabSS/Kybio") },
                         ),
                     ),
                 )

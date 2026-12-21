@@ -1,25 +1,32 @@
 package eu.kanade.presentation.more.onboarding
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import eu.kanade.presentation.more.settings.screen.SettingsDataScreen
+import eu.kanade.tachiyomi.util.system.launchOrToast
+import kotlinx.coroutines.flow.collectLatest
+import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.RocketLaunch
-import soup.compose.material.motion.animation.materialSharedAxisX
-import soup.compose.material.motion.animation.rememberSlideDistance
 import tachiyomi.i18n.MR
+import tachiyomi.presentation.core.components.material.Button
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.InfoScreen
@@ -27,44 +34,24 @@ import tachiyomi.presentation.core.screens.InfoScreen
 @Composable
 fun OnboardingScreen(
     onComplete: () -> Unit,
-    onRestoreBackup: () -> Unit,
 ) {
-    val slideDistance = rememberSlideDistance()
+    val context = LocalContext.current
+    val storagePref = remember { context.appGraph.storagePreferences.baseStorageDirectory }
+    val pickStorageLocation = SettingsDataScreen.storageLocationPicker(storagePref)
 
-    var currentStep by rememberSaveable { mutableIntStateOf(0) }
-    val steps = remember {
-        listOf(
-            ThemeStep(),
-            StorageStep(),
-            PermissionStep(),
-            GuidesStep(onRestoreBackup = onRestoreBackup),
-        )
-    }
-    val isLastStep = currentStep == steps.lastIndex
-
-    BackHandler(enabled = currentStep != 0) {
-        currentStep--
+    var isStorageSet by remember { mutableStateOf(storagePref.isSet()) }
+    LaunchedEffect(storagePref) {
+        storagePref.changes()
+            .collectLatest { isStorageSet = storagePref.isSet() }
     }
 
     InfoScreen(
         icon = MaterialSymbols.Rounded.RocketLaunch,
         headingText = stringResource(MR.strings.onboarding_heading),
         subtitleText = stringResource(MR.strings.onboarding_description),
-        acceptText = stringResource(
-            if (isLastStep) {
-                MR.strings.onboarding_action_finish
-            } else {
-                MR.strings.onboarding_action_next
-            },
-        ),
-        canAccept = steps[currentStep].isComplete,
-        onAcceptClick = {
-            if (isLastStep) {
-                onComplete()
-            } else {
-                currentStep++
-            }
-        },
+        acceptText = stringResource(MR.strings.onboarding_action_finish),
+        canAccept = isStorageSet,
+        onAcceptClick = onComplete,
     ) {
         Box(
             modifier = Modifier
@@ -73,17 +60,24 @@ fun OnboardingScreen(
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         ) {
-            AnimatedContent(
-                targetState = currentStep,
-                transitionSpec = {
-                    materialSharedAxisX(
-                        forward = targetState > initialState,
-                        slideDistance = slideDistance,
-                    )
-                },
-                label = "stepContent",
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
             ) {
-                steps[it].Content()
+                Text(
+                    stringResource(
+                        MR.strings.onboarding_storage_info,
+                        stringResource(MR.strings.app_name),
+                        SettingsDataScreen.storageLocationText(storagePref),
+                    ),
+                )
+
+                Button(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { pickStorageLocation.launchOrToast(context, null) },
+                ) {
+                    Text(stringResource(MR.strings.onboarding_storage_action_select))
+                }
             }
         }
     }

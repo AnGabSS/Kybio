@@ -11,6 +11,8 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - `Other` - for technical stuff.
 
 ## [Unreleased]
+### Changed
+- Simplify first-time setup to a single folder selection screen and remove the onboarding guide option from Advanced settings
 
 ## [v0.21.4] - 2026-12-18
 ### Added
