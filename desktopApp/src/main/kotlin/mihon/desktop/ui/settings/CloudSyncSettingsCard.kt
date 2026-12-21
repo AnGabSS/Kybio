@@ -16,10 +16,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
-import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
@@ -113,6 +111,38 @@ internal suspend fun disconnectCloudSync(
     }
 }
 
+/**
+ * Runs a sync action on the app scope unless another one or a sign-in is in progress, then shows the message it
+ * returns. Shared so actions outside the cloud card are blocked by the same busy state.
+ */
+private fun DesktopAppContainer.launchCloudSyncAction(
+    showMessage: (String) -> Unit,
+    block: suspend () -> String?,
+) {
+    val opState = syncOperationState()
+    if (opState.isConnecting.value || syncCoordinator.state.value is SyncUiState.Syncing) return
+    if (!opState.isActionBusy.compareAndSet(false, true)) return
+    scope.launch {
+        try {
+            val message = block()
+            if (message != null) {
+                withContext(Dispatchers.Main) { showMessage(message) }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val failure = formatSyncFailure(
+                syncState = syncCoordinator.state.value,
+                error = e,
+                fallbackPrefix = "Erro na operação de sincronização",
+            )
+            withContext(Dispatchers.Main) { showMessage(failure) }
+        } finally {
+            opState.isActionBusy.value = false
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CloudSyncSettingsCard(
@@ -134,8 +164,6 @@ fun CloudSyncSettingsCard(
 
     var showVersionHistoryDialog by remember { mutableStateOf(false) }
     var showDisconnectDialog by remember { mutableStateOf(false) }
-    var showForcePushDialog by remember { mutableStateOf(false) }
-    var showForcePullDialog by remember { mutableStateOf(false) }
     var showManualFirstSyncDialog by remember { mutableStateOf(false) }
 
     val isSyncBusy = isConnecting || isActionBusy || syncState is SyncUiState.Syncing
@@ -184,28 +212,7 @@ fun CloudSyncSettingsCard(
     fun launchSyncAction(
         block: suspend () -> String?,
     ) {
-        if (isConnecting || syncState is SyncUiState.Syncing) return
-        if (!opState.isActionBusy.compareAndSet(false, true)) return
-        container.scope.launch {
-            try {
-                val message = block()
-                if (message != null) {
-                    showMessageOnMain(message)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                showMessageOnMain(
-                    formatSyncFailure(
-                        syncState = container.syncCoordinator.state.value,
-                        error = e,
-                        fallbackPrefix = "Erro na operação de sincronização",
-                    ),
-                )
-            } finally {
-                opState.isActionBusy.value = false
-            }
-        }
+        container.launchCloudSyncAction(showMessage = { latestShowMessage(it) }, block = block)
     }
 
     Card(
@@ -478,50 +485,6 @@ fun CloudSyncSettingsCard(
                         Text("Desconectar")
                     }
                 }
-
-                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Opções avançadas",
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    Text(
-                        text = "Use apenas se precisar substituir completamente os dados na nuvem ou neste aparelho.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedButton(
-                            enabled = !isSyncBusy,
-                            onClick = { showForcePushDialog = true },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CloudUpload,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Forçar envio")
-                        }
-
-                        OutlinedButton(
-                            enabled = !isSyncBusy,
-                            onClick = { showForcePullDialog = true },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CloudDownload,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Forçar download")
-                        }
-                    }
-                }
             }
         }
     }
@@ -626,6 +589,48 @@ fun CloudSyncSettingsCard(
             },
         )
     }
+}
+
+/**
+ * Actions that overwrite the library on one side, kept apart from everyday sync controls. Shows nothing while
+ * disconnected.
+ */
+@Composable
+fun CloudSyncDangerActions(
+    container: DesktopAppContainer,
+    onShowMessage: (String) -> Unit,
+) {
+    val latestShowMessage by rememberUpdatedState(onShowMessage)
+    val syncState by container.syncCoordinator.state.collectAsState()
+    val opState = remember(container) { container.syncOperationState() }
+    val isConnecting by opState.isConnecting.collectAsState()
+    val isActionBusy by opState.isActionBusy.collectAsState()
+    var showForcePushDialog by remember { mutableStateOf(false) }
+    var showForcePullDialog by remember { mutableStateOf(false) }
+
+    if (syncState is SyncUiState.Disconnected) return
+    val isSyncBusy = isConnecting || isActionBusy || syncState is SyncUiState.Syncing
+
+    fun launchSyncAction(
+        block: suspend () -> String?,
+    ) {
+        container.launchCloudSyncAction(showMessage = { latestShowMessage(it) }, block = block)
+    }
+
+    DangerActionRow(
+        title = "Substituir a nuvem pelos dados deste PC",
+        description = "A versão anterior continua disponível no histórico da nuvem.",
+        actionLabel = "Forçar envio",
+        enabled = !isSyncBusy,
+        onAction = { showForcePushDialog = true },
+    )
+    DangerActionRow(
+        title = "Substituir este PC pelos dados da nuvem",
+        description = "Um backup de segurança local é criado antes.",
+        actionLabel = "Forçar download",
+        enabled = !isSyncBusy,
+        onAction = { showForcePullDialog = true },
+    )
 
     if (showForcePushDialog) {
         AlertDialog(
@@ -704,6 +709,46 @@ fun CloudSyncSettingsCard(
             },
         )
     }
+}
+
+/** One-glance sync status for the top of Settings. */
+@Composable
+fun CloudSyncStatusTile(
+    container: DesktopAppContainer,
+    onManage: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val syncState by container.syncCoordinator.state.collectAsState()
+    val lastSyncPref = remember(container) { container.syncPreferences.lastSyncAt() }
+    val lastSyncAtEpochMs by lastSyncPref.changes().collectAsState(initial = lastSyncPref.get())
+
+    val (headline, detail) = when (val state = syncState) {
+        SyncUiState.Disconnected -> "Desconectada" to "Conecte o Google Drive para sincronizar aparelhos"
+        SyncUiState.Syncing -> "Sincronizando..." to "Google Drive"
+        is SyncUiState.Idle -> {
+            val lastSync = state.lastSyncAtEpochMs.takeIf { it > 0L } ?: lastSyncAtEpochMs
+            val headlineText = if (state.hasPendingChanges) "Alterações pendentes" else "Sincronizada"
+            val detailText = if (lastSync > 0L) {
+                "Última sincronização: ${formatSyncTimestamp(lastSync)}"
+            } else {
+                "Ainda não sincronizado"
+            }
+            headlineText to detailText
+        }
+        is SyncUiState.NeedsFirstSyncChoice -> "Precisa de atenção" to "Escolha como combinar seus dados"
+        is SyncUiState.Error -> "Precisa de atenção" to syncErrorMessage(state.error, state.message)
+    }
+    val needsAttention = syncState is SyncUiState.Error || syncState is SyncUiState.NeedsFirstSyncChoice
+
+    SettingsStatusTile(
+        label = "Nuvem",
+        headline = headline,
+        detail = detail,
+        actionLabel = if (syncState is SyncUiState.Disconnected) "Conectar" else "Gerenciar",
+        onAction = onManage,
+        highlightError = needsAttention,
+        modifier = modifier,
+    )
 }
 
 @Composable
