@@ -18,6 +18,10 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Simplify first-time setup to a single folder selection screen and remove the onboarding guide option from Advanced settings
 - Keep only the Kybio theme, with light, dark, system and pure black modes
 
+### Improved
+- Find settings faster in the phone app: a search box at the top, shortcuts for the theme, reading mode, Wi-Fi-only downloads and automatic sync, and the categories split into groups
+- Reorganize the computer app's settings: a search box, a side index, the cloud and content filter status at the top, and actions that replace data or clear cookies kept apart in their own area, with clearing cookies now asking first
+
 ## [v0.21.4] - 2026-12-18
 ### Added
 - Sync your library, reading progress, categories, history and sources across your phone and computer using Google Drive (Settings → Data and storage)

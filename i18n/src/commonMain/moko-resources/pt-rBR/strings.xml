@@ -62,6 +62,11 @@
     <string name="pref_category_tracking">Monitoramento</string>
     <string name="pref_category_advanced">Avançado</string>
     <string name="pref_category_about">Sobre</string>
+    <string name="pref_category_shortcuts">Atalhos</string>
+    <string name="pref_group_reading_appearance">Leitura e aparência</string>
+    <string name="pref_group_library_content">Biblioteca e conteúdo</string>
+    <string name="pref_group_account_privacy">Conta e privacidade</string>
+    <string name="pref_group_system">Sistema</string>
     <string name="pref_library_columns">Itens por linha</string>
     <string name="landscape">Paisagem</string>
     <string name="pref_library_update_interval">Atualizações automáticas</string>
