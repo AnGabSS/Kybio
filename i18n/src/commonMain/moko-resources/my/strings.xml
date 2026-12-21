@@ -49,10 +49,6 @@
     <string name="action_pin">ပင်ထောက်မည်။</string>
     <string name="action_unpin">ပင်မထောက်တော့ပါ။</string>
     <string name="onboarding_action_finish">စတင်မည်။</string>
-    <string name="onboarding_storage_help_action">သိုလှောင်မှုလမ်းညွှန်</string>
-    <string name="onboarding_permission_action_grant">ခွင့်ပြုခြင်း</string>
-    <string name="onboarding_guides_new_user">%s ကို ခုမှ စသုံးသူးလား? စတင်အသုံးပြုနည်းလမ်းညွှန်ကို ကြည့်ရှုရန် အကြံပြုပါတယ်။</string>
-    <string name="onboarding_guides_returning_user">ပြန်လည်အသုံးပြုသူများအတွက်လမ်းညွှန်</string>
     <string name="pref_category_general">ယေဘူယျ</string>
     <string name="pref_category_appearance">ပုံစံ</string>
     <string name="pref_category_library">စာကြည့်တိုက်</string>
@@ -163,17 +159,8 @@
     <string name="app_not_available">အက်ပလီကေးရှင်းရရှိနိုင်ခြင်းမရှိပါ</string>
     <string name="onboarding_heading">ကြိုဆိုပါတယ်။</string>
     <string name="onboarding_description">လိုအပ်တာတွေကို အရင်ဆုံး လုပ်ဆောင်ပါ။ နောက်မှ ဆက်တင်များကို ပြန်လည်သတ်မှတ်လို့ရပါတယ်။</string>
-    <string name="onboarding_action_next">နောက်တစ်ဆင့်</string>
-    <string name="pref_onboarding_guide">လမ်းညွှန်အကြောင်း</string>
     <string name="onboarding_storage_info">အခန်းဒေါင်းလုဒ်များ၊ ဘက်အပ်များနှင့် အခြားသော ဖိုင်များကို %1$s သိမ်းဆည်းမည့် ဖိုလ်ဒါကို ရွေးချယ်ပါ။\n\nသီးခြားဖိုင်တစ်ခု သတ်မှတ်ရန် အကြံပြုပါသည်။\n\nရွေးချယ်ထားသော ဖိုင် - %2$s</string>
     <string name="onboarding_storage_action_select">ဖိုင် ရွေးချယ်ပါ</string>
-    <string name="onboarding_permission_install_apps">အက်ပလီကေးရှင်းများတပ်ဆင်ခွင့်</string>
-    <string name="onboarding_permission_install_apps_description">အက်ပလီကေးရှင်းတပ်ဆင်ရန်ခွင့်ပြုပါ</string>
-    <string name="onboarding_permission_notifications">သတိပေးချက်များခွင့်ပြုမည်</string>
-    <string name="onboarding_storage_help_info">ဗားရှင်းဟောင်းမှ တင်မြှင့်မှု ပြုလုပ်နေပြီး ရွေးချယ်ရန် သေချာမသိပါက သိုလှောင်မှုလမ်းညွှန်ကို ဖတ်ပါ။</string>
-    <string name="onboarding_permission_notifications_description">စာအုပ်စင် အပ်ဒေ့များနှင့် အခြားသော အကြောင်းအရာများအတွက် အကြောင်းကြားမှုများ ရယူပါ။</string>
-    <string name="onboarding_permission_ignore_battery_opts">ဘက်ထရီအနေအထားများကိုသွင်းခြင်း</string>
-    <string name="onboarding_permission_ignore_battery_opts_description">ဘက်ထရီစွမ်းအင်ကြီးလွန်ခြင်းများအားလုံးဖော်ပြပါ</string>
     <string name="onboarding_permission_crashlytics">အမှားဖြစ်သောအချက်အလက်များမှတ်တမ်းတင်ခြင်း</string>
     <string name="onboarding_permission_crashlytics_description">အမှားအချက်များအတွက်ပါဝင်ရန်</string>
     <string name="onboarding_permission_analytics">စွမ်းဆောင်မှုများစာရင်း</string>
@@ -185,7 +172,6 @@
     <string name="pref_security_summary">လုံခြုံရေးအနှစ်ချုပ်</string>
     <string name="pref_advanced_summary">မြင့်မားသောအနှစ်ချုပ်</string>
     <string name="pref_category_theme">ပုံစံအဆင့်</string>
-    <string name="pref_app_theme">အက်ပလီကေးရှင်းပုံစံ</string>
     <string name="theme_system">စနစ်ပုံစံ</string>
     <string name="theme_light">အလင်း</string>
     <string name="pref_date_format">နေ့ရက် ပုံစံ</string>
@@ -251,8 +237,6 @@
     <string name="pref_library_columns">အတန်းအလိုက် ပစ္စည်းများ</string>
     <string name="pref_category_display">ဖုန်းမျက်နှာပြင်</string>
     <string name="pref_category_library_update">ကမ္ဘာလုံးဆိုင်ရာ အပ်ဒိတ်</string>
-    <string name="theme_greenapple">နီစိမ်းရောင်</string>
-    <string name="theme_lavender">ခရမ်းနုရောင်</string>
     <string name="pref_relative_format">အနီးစပ်ဆုံး အချိန်အမှတ်အသား</string>
     <string name="pref_relative_format_summary">\"%2$s\" မဟုတ်ဘဲ \"%1$s\" ဟုပြရန်</string>
     <string name="pref_library_update_refresh_metadata">metadataကို အလိုလျောက် ပြန်လည်ဆန်းသစ်ပေးပါ။</string>
@@ -264,6 +248,5 @@
     <string name="restrictions">ကန့်သက်ထားခြင်း %s</string>
     <string name="network_not_metered">ကန့်သက်မထားသော ကွန်ရက်ပေါ်တွင်သာ</string>
     <string name="ext_uninstall">သင့်ဖုန်းမှ ဖယ်ရှားရန်</string>
-    <string name="theme_monet">Dynamic</string>
     <string name="label_auto">အလိုအလျောက်</string>
 </resources>

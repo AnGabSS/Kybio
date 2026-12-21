@@ -439,14 +439,6 @@
     <string name="cancel_all_for_series">لغو همه برای این سری</string>
     <string name="pref_dark_theme_pure_black">حالت تاریک مشکی خالص</string>
     <string name="action_close">بستن</string>
-    <string name="pref_app_theme">تم برنامه</string>
-    <string name="theme_monet">پویا</string>
-    <string name="theme_greenapple">سیب سبز</string>
-    <string name="theme_midnightdusk">غروب نیمه‌شب</string>
-    <string name="theme_strawberrydaiquiri">داکری توت‌فرنگی</string>
-    <string name="theme_tealturquoise">آبی و فیروزه‌ای</string>
-    <string name="theme_yinyang">یین و یانگ</string>
-    <string name="theme_yotsuba">یوتسوبا</string>
     <string name="action_move_to_top_all_for_series">انتقال سری به بالا</string>
     <string name="action_start_downloading_now">همین الان شروع به دانلود کن</string>
     <string name="action_show_errors">برای دیدن جزئیات لمس کنید</string>
@@ -486,7 +478,6 @@
     <string name="pref_lowest">پایین‌ترین</string>
     <string name="pref_viewer_nav">مناطق قابل لمس</string>
     <string name="on">روشن</string>
-    <string name="theme_tako">تاکو</string>
     <string name="off">خاموش</string>
     <string name="pref_show_navigation_mode">مناطق قابل لمس را نشان بده</string>
     <string name="ext_installer_shizuku_unavailable_dialog">برای استفاده از Shizuku به عنوان یک نصب‌کننده‌ی افزونه، آن را نصب و اجرا کنید.</string>
@@ -505,8 +496,6 @@
     <string name="cancelled">لغو شد</string>
     <string name="pref_security_summary">قفل برنامه، صفحه امن</string>
     <string name="pref_advanced_summary">گزارش‌های خرابی، بهینه‌سازی باتری</string>
-    <string name="theme_lavender">ارغوانی</string>
-    <string name="theme_tidalwave">تم جزر و مدی</string>
     <string name="pref_app_language">زبان برنامه</string>
     <string name="invalid_location">مکان نامعتبر: %s</string>
     <string name="pref_download_new_categories_details">ورودی ها در دسته بندی های حذف شده حتی اگر در دسته بندی های در نظر گرفته شده نیز باشند، دانلود نخواهند شد.</string>
@@ -574,15 +563,6 @@
     <string name="action_filter_interval_custom">تناوب به روز رسانی شخسی سازی شده</string>
     <string name="onboarding_heading">خوش آمدید!</string>
     <string name="onboarding_description">بیاید برخی چیز ها را تنظیم کنیم. شما همیشه میتوانید این تنظیمات را در بخش تنظیمات تغییر دهید.</string>
-    <string name="onboarding_action_next">بعدی</string>
-    <string name="onboarding_permission_install_apps_description">برای نصب افزانه منبع.</string>
-    <string name="onboarding_permission_notifications">دسترسی اعلان ها</string>
-    <string name="onboarding_permission_notifications_description">برای به روز رسانی های کتابخانه و بیشتر مطلع شوید.</string>
-    <string name="onboarding_permission_ignore_battery_opts">استفاده از باطری</string>
-    <string name="onboarding_permission_ignore_battery_opts_description">از وقفه در به روز رسانی های کتاب خانه، بارگیری و پشتیبان گیری های طولانی اجتناب کنید.</string>
-    <string name="onboarding_permission_action_grant">اعطا کردن</string>
-    <string name="onboarding_guides_new_user">به %s نا آشنا هستید؟ ما پیشنهاد میکنیم تا یک سر به راهنمای شروع بزنید.</string>
-    <string name="onboarding_guides_returning_user">نصب مجدد %s؟</string>
     <string name="pref_relative_format">زمان بندی های نسبی</string>
     <string name="pref_library_update_smart_update">به روز رسانی هوشمند</string>
     <string name="ext_revoke_trust">لغو اعتماد افزونه های ناشناخته</string>
@@ -595,8 +575,6 @@
     <string name="ext_permission_install_apps_warning">مجوز برای نصب افزونه ها لازم است. به اینجا ضربه بزنید تا اعطا کنید.</string>
     <string name="pref_flash_page_summ">مقدار رد باقی مانده در نمایش گر های E-ink کاهش میابد</string>
     <string name="onboarding_storage_action_select">انتخاب یک پوشه</string>
-    <string name="onboarding_storage_help_action">راهنمای زخیره سازی</string>
-    <string name="onboarding_permission_install_apps">مجوز نصب برنامه ها</string>
     <string name="action_create">ایجاد کردن</string>
     <string name="invalid_backup_file_error">خطای کامل:</string>
     <string name="app_settings">تنظیمات برنامه</string>
@@ -635,7 +613,6 @@
     <string name="are_you_sure">مطمئن هستید؟</string>
     <string name="pref_firebase">تحلیل‌ها و گزارش‌های خرابی</string>
     <string name="action_toggle_private_on">ردیابی خصوصی</string>
-    <string name="pref_onboarding_guide">راهنمای آشناسازی</string>
     <string name="firebase_summary">ارسال گزارش‌های خرابی و داده‌های تحلیلی به ما امکان می‌دهد تا مشکلات را شناسایی و برطرف کنیم، عملکرد را بهبود بخشیم و به‌روزرسانی‌های آینده را متناسب‌تر با نیازهای شما ارائه دهیم</string>
     <string name="pref_disallow_non_ascii_filenames_details">این قابلیت سازگاری با برخی رسانه‌های ذخیره‌سازی را که از یونیکد پشتیبانی نمی‌کنند، تضمین می‌کند. با فعال‌سازی این گزینه، باید نام پوشه‌های منبع و مانگا را به‌صورت دستی تغییر دهید و کاراکترهای غیر-ASCII را با معادل‌های هگزادسیمال UTF-8 آن‌ها (به‌صورت حروف کوچک) جایگزین کنید. نیازی به تغییر نام فایل‌های فصل‌ها نیست.</string>
     <string name="updates_last_update_info_just_now">همین الان</string>
@@ -650,7 +627,6 @@
     <string name="migrationListScreen.migrateDialog.copyLabel">کپی کردن</string>
     <string name="pref_flash_style_white">سفید</string>
     <string name="appwidget_unavailable_locked">هنگامی که قفل برنامه فعال است، ابزارک در دسترس نیست</string>
-    <string name="theme_monochrome">تک‌رنگ</string>
     <string name="migrationConfigScreen.prioritizeByChaptersTitle">تطبیق بر اساس شماره چپتر</string>
     <string name="transition_animation_stack_down">پشته (پایین)</string>
     <string name="migrationConfigScreen.prioritizeByChaptersSubtitle">در صورت فعال بودن، عنوانی را انتخاب می‌کند که در دورترین فاصله در پیش‌رو قرار دارد. در غیر این صورت، بر اساس اولویت منبع، اولین مورد منطبق را انتخاب می‌کند.</string>
@@ -661,7 +637,6 @@
     <string name="pref_continuous_gap">شکاف</string>
     <string name="pref_reset_viewer_flags">بازنشانی تنظیمات خواندن برای هر سری</string>
     <string name="pref_dump_crash_logs_summary">گزارش‌های خطا را برای اشتراک‌گذاری با توسعه‌دهندگان در یک فایل ذخیره می‌کند</string>
-    <string name="onboarding_storage_help_info">قصد به‌روزرسانی از نسخه‌ای قدیمی‌تر را دارید و نمی‌دانید چه گزینه‌ای را انتخاب کنید؟ برای کسب اطلاعات بیشتر، به راهنمای فضای ذخیره‌سازی مراجعه کنید.</string>
     <string name="manga_interval_expected_update">پیش‌بینی می‌شود فصل‌های جدید حدود %1$s منتشر شوند؛ بررسی‌ها تقریباً هر %2$s یک‌بار انجام می‌شود.</string>
     <string name="action_add_anyway">به هر حال اضافه کن</string>
     <string name="upcoming_calendar_next">ماه آینده</string>
@@ -798,7 +773,6 @@
     <string name="pref_update_library_manga_titles_summary">هشدار: اگر نام یک مانگا تغییر کند، آن مانگا از صف بارگیر (در صورت وجود) حذف خواهد شد.</string>
     <string name="pref_reset_viewer_flags_success">تمام تنظیمات خواندن بازنشانی شدند</string>
     <string name="migrationListScreen.migrateDialog.cancelLabel">لغو</string>
-    <string name="theme_tokyonight">شبِ توکیو</string>
     <string name="pref_verbose_logging">گزارش‌گیری طولانی</string>
     <string name="hour_short">%dساعت</string>
     <string name="migrationConfigScreen.availableHeader">در‌دسترس</string>
@@ -824,7 +798,6 @@
     <string name="migrationListScreen.migrateDialog.migrateLabel">مهاجرت</string>
     <string name="migrationListScreen.skipActionLabel">مهاجرت نکنید</string>
     <string name="track_finished_reading_date">تاریخ پایان</string>
-    <string name="theme_catppuccin">کت‌پاچین</string>
     <string name="pref_transition_animation">انیمیشن انتقال</string>
     <string name="storage_failed_to_create_directory">ایجاد دایرکتوری ناموفق بود: %s</string>
     <string name="pref_vertical_navigator_height">ارتفاع ناوبری عمودی</string>
@@ -871,5 +844,4 @@
     <string name="manga_interval_expected_update_null">این مانگا یا به پایان رسیده است و یا تاریخ انتشار مشخصی برای آن پیش‌بینی نشده است.</string>
     <string name="migrationConfigScreen.enhancedOptionsWarning">این گزینه‌ها کند و خطرناک هستند و ممکن است منجر به اعمال محدودیت‌هایی از سوی منابع شوند</string>
     <string name="migrationListScreen.progressDialog.cancelLabel">لغو</string>
-    <string name="theme_nord">نورد</string>
 </resources>
