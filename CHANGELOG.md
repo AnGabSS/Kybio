@@ -11,6 +11,8 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - `Other` - for technical stuff.
 
 ## [Unreleased]
+### Improved
+- Find settings faster in the phone app: a search box at the top, shortcuts for the theme, reading mode, Wi-Fi-only downloads and automatic sync, and the categories split into groups
 
 ## [v0.21.4] - 2026-12-18
 ### Added
